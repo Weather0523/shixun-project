@@ -1,6 +1,21 @@
-# 按键 K1 控制蜂鸣器「短-长-短」三声
+# STM32F103 指南者：按键控制蜂鸣器
 
 基于野火 F103 指南者开发板（STM32F103VET6）+ STM32F10x 标准外设库 V3.5.0。
+
+> 作业要求：按键 K1 使蜂鸣器响三次（短-长-短）。
+> 实际实现：**K1 演奏《Axel F》主题节奏**，**K2 响三次提示音（长-短-长）**，
+> 演奏期间 K2 兼作停止键。若只要作业要求的最小版本，把 `main.c` 里 K1 分支改为
+> 调用 `Beep_PlayAlarm()` 即可，`s_alarm_seq[]` 一行就能换回"短-长-短"。
+
+## 〇、仓库内容
+
+| 目录/文件 | 说明 |
+|---|---|
+| `User/` | 应用代码（main + 按键/蜂鸣器/延时/节奏 驱动） |
+| `Libraries/` | CMSIS 内核文件 + STM32F10x 标准外设库 V3.5.0 源码 |
+| `Project/RVMDK（uv4）/iSO-STM32.uvprojx` | Keil5 工程文件（路径全部为相对路径，clone 后可直接打开） |
+| `Firmware/Hex_ZH.hex` | **已编译好的固件**，可直接用 FlyMcu 烧录，不必先装 Keil |
+| `Output/`、`Listing/` | 编译产物，已在 `.gitignore` 中排除，clone 后不存在，Keil 编译时自动生成 |
 
 ## 一、硬件连接（依据《野火_指南者原理图_2020-05-06.pdf》）
 
@@ -15,7 +30,8 @@
 1. **按键是高电平有效**：外部 4.7K 下拉，按下接 3V3，所以 `KEY_ON = 高电平`。
    不要配成内部下拉输入，也不要沿用其它板子"按下为低"的判断。
 2. **蜂鸣器是高电平驱动**：PA8 输出高 → Q4 导通 → 有源蜂鸣器响；输出低 → 停。
-   板上跳帽 **J20-J21（PA8 ↔ 蜂鸣器）必须插上**，否则没声音。
+   BEEP1 是两脚元件直接焊在板上，中间**没有**跳帽或插座（原理图上无 J20/J21 之类节点），
+   所以本工程不需要插跳帽；若无声，先查焊接与 PA8 是否被其它外设占用。
 
 ## 二、代码结构
 
@@ -96,18 +112,22 @@ static const uint16_t s_alarm_seq[3] = { BEEP_T_LONG, BEEP_T_SHORT, BEEP_T_LONG 
 ## 三、编译（Keil5）
 
 打开工程：`Project\RVMDK（uv4）\iSO-STM32.uvprojx`
-按 F7（Build），输出在 `Output\Hex_ZH.hex`，即 FlyMcu 已经指向的那个文件。
+按 F7（Build），输出在 `Output\Hex_ZH.hex`（该目录不入库，编译时自动创建）。
 本次已在 Keil 5.36 / ARMCC V5.06 下编译通过：**0 Error, 0 Warning**，
 Code 1564 字节 + RO 592 字节，目标器件 STM32F103ZE（同系列 HD 启动文件）。
 
+**不想装 Keil 也可以**：仓库里的 `Firmware/Hex_ZH.hex` 就是这次编译的产物
+（6171 字节），直接烧录即可，见下一节。
+
 ## 四、烧录（串口 ISP，FlyMcu）
 
-软件：`D:\实验\3-开发软件-更新\3-开发软件\串口下载软件\mcuisp.exe`
+软件：FlyMcu（`mcuisp.exe`）
 
 1. 板上 **BOOT0 跳帽接到 3V3**（进入系统存储器 ISP 模式），复位一次。
-2. 打开 mcuisp，端口选 **COM10**（USB-SERIAL CH340，本机当前识别到的是这个），
-   波特率 115200。
-3. 勾选「校验」「编程后执行」，文件已是 `D:\weather\Demo_Code\Output\Hex_ZH.hex`。
+2. 打开 mcuisp，端口选插上 USB 转串口后多出来的那个 **COM 口**
+   （本机是 USB-SERIAL CH340 = COM10；蓝牙虚拟串口不要选），波特率 115200。
+3. 勾选「校验」「编程后执行」，文件选 `Firmware\Hex_ZH.hex`
+   （注意：FlyMcu 的默认路径可能还指向 `Output\`，clone 下来那个目录是空的，要改指到 `Firmware\`）。
 4. 点「开始编程(p)」，等待提示成功。
 5. 烧完把 **BOOT0 跳回 0/GND**，再按复位，程序从 Flash 启动。
 
