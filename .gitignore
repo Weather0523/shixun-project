@@ -1,0 +1,47 @@
+# ===== 编译产物（体积大、可再生成，不入库）=====
+Output/
+Listing/
+*.o
+*.obj
+*.axf
+*.crf
+*.d
+*.dep
+*.lnp
+*.htm
+*.sct
+*.map
+*.lst
+*.log
+
+# ===== Keil 的用户级配置（记录窗口布局、调试器选择，每人不同）=====
+*.uvopt
+*.uvoptx
+*.uvgui.*
+*.uvguix.*
+*.uvproj.saved_uv4
+*.bak
+JLinkSettings.ini
+JLink Regs CM3.txt
+
+# ===== 只需要 .uvprojx（工程结构），保留入库 =====
+# 注意：不要忽略 *.uvprojx，否则 clone 下来打不开工程
+!*.uvprojx
+
+# ===== 交付固件：Firmware/ 下的 hex 必须入库 =====
+!Firmware/
+!Firmware/*.hex
+
+# ===== 嵌套的旧仓库副本，避免被当成子模块 =====
+shixun-project/
+
+# ===== 系统与编辑器杂项 =====
+Thumbs.db
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+*.tmp
+keilkill.bat
