@@ -16,11 +16,13 @@ Keil5 / ARMCC V5（AC5）。**全程不使用硬件定时器（TIM）。**
 
 | 目录/文件 | 说明 |
 |---|---|
-| `User/` | 应用代码：main + key / beep / led / delay 四个驱动 |
-| `Libraries/` | CMSIS 内核文件 + STM32F10x 标准外设库 V3.5.0 源码 |
-| `Project/RVMDK（uv4）/iSO-STM32.uvprojx` | Keil5 工程文件（路径全为相对路径，clone 后可直接打开） |
+| `User/` | 应用代码：main + key / beep / led / delay 四个驱动（9 个文件） |
+| `Libraries/` | CMSIS 内核/启动文件 + 标准外设库 V3.5.0，**只保留本工程实际编译的 6 个 `.c`/`.s` 及全部头文件**（32 个文件） |
+| `Project/RVMDK（uv4）/` | Keil5 工程文件 + 调试配置（路径全为相对路径，clone 后可直接打开） |
 | `Firmware/Hex_ZH.hex` | **已编译好的固件**，可直接用 FlyMcu 烧录，不必先装 Keil |
 | `Output/`、`Listing/` | 编译产物，已在 `.gitignore` 中排除，Keil 编译时自动生成 |
+
+全仓库共 50 个文件。库文件不是"整套拷进来"的，见第四节「为什么 Libraries 只有 32 个文件」。
 
 ## 一、硬件连接（依据《野火_指南者原理图_2020-05-06.pdf》）
 
@@ -48,7 +50,9 @@ User/
 ├── Key/bsp_key.c/.h       按键：20ms 消抖 + 等松手，返回"一次按下"这一事件
 ├── beep/bsp_beep.c/.h     蜂鸣器：PA8 高/低 + BEEP_Toggle()
 ├── Led/bsp_led.c/.h       LED：PB5/PB0/PB1 低电平点亮 + LED_Toggle()
-└── SysTick/bsp_delay.c/.h SysTick 查询式 Delay_ms（72MHz），供按键消抖使用
+├── SysTick/bsp_delay.c/.h SysTick 查询式 Delay_ms（72MHz），供按键消抖使用
+├── stm32f10x_conf.h       标准库裁剪配置：决定 #include 哪些外设头文件
+└── stm32f10x_it.c/.h      中断服务函数模板（本工程不开中断，仅保留标准写法）
 ```
 
 按"职责"分文件而不是按引脚数量：`main.c` 只说"谁触发什么"，一行寄存器操作都没有；
@@ -57,7 +61,7 @@ User/
 
 ## 二·补 代码注释与阅读顺序（给初学者）
 
-六个源文件都写了面向初学者的注释，不只是"这一行干什么"，还解释**为什么这么写**。
+`User/` 下 9 个源文件（5 个模块）都写了面向初学者的注释，不只是"这一行干什么"，还解释**为什么这么写**。
 注释分四类，读的时候按需取用：
 
 | 位置 | 内容 |
@@ -132,6 +136,37 @@ Code 1344 字节 + RO 336 字节，目标器件 STM32F103ZE（同系列 HD 启�
 **不想装 Keil 也可以**：仓库里的 `Firmware/Hex_ZH.hex` 就是这次编译的产物，
 直接烧录即可，见下一节。
 
+### 为什么 Libraries 只有 32 个文件
+
+标准外设库一拷就是整套（59 个文件、4.2 万行），但本工程**实际参与编译的只有 6 个**：
+
+| 文件 | 作用 |
+|---|---|
+| `CMSIS/startup/startup_stm32f10x_hd.s` | 启动文件：设置堆栈、复位向量表，跳转到 `main()` |
+| `CMSIS/core_cm3.c` | Cortex-M3 内核函数 |
+| `CMSIS/system_stm32f10x.c` | 系统时钟初始化（把主频配到 72MHz） |
+| `FWlib/src/misc.c` | NVIC 中断向量配置 |
+| `FWlib/src/stm32f10x_gpio.c` | GPIO 驱动 |
+| `FWlib/src/stm32f10x_rcc.c` | 时钟（RCC）驱动 |
+
+其余 20 个外设 `.c`（ADC / CAN / I2C / SPI / TIM / USART / DMA …）和 7 个其他型号的
+启动文件都没进工程，已删除。**删除后重新编译验证仍是 0 Error 0 Warning、Code 1344 字节不变**，
+因为它们本来就不参与链接。
+
+**头文件全部保留**（`FWlib/inc/` 23 个）。原因：`User/stm32f10x_conf.h` 里 `#include` 了
+全部 22 个外设头，删任何一个都会直接编译失败。
+
+**以后加外设怎么办**（以 ADC 为例）：
+
+```bash
+# 方式一：从 git 历史里取回单个文件
+git show 43d1d01:Libraries/FWlib/src/stm32f10x_adc.c > Libraries/FWlib/src/stm32f10x_adc.c
+# 方式二：找同学或野火光盘里的标准库 V3.5.0 拷回来
+```
+
+然后在 Keil 里右键 `FWLB` 分组 → Add Existing Files 加进去即可。`.h` 已经在，
+不需要改 IncludePath。
+
 ## 五、烧录（串口 ISP，FlyMcu）
 
 1. 板上 **BOOT0 跳帽接到 3V3**（进入系统存储器 ISP 模式），复位一次。
@@ -151,10 +186,18 @@ Code 1344 字节 + RO 336 字节，目标器件 STM32F103ZE（同系列 HD 启�
 - 按 **K2**：蜂鸣器持续鸣叫；再按一次停止。可反复。
 - 按住不放只切换一次（`KEY_Scan()` 等松手后才返回）。
 
-## 附：旧的旋律节奏版本（保留但未参与编译）
+## 附：旧的旋律节奏版本已移除
 
-`User/beep/bsp_music.c/.h` 是之前做的《Axel F》节奏版（用长短音打节奏，
-约 16.6 秒，含 K2 中途停止的逻辑），**已从 Keil 工程的 `BSP_BEEP` 分组中移除，不参与编译**。
-需要恢复时：在 Keil 里右键 `BSP_BEEP` 分组 → Add Existing Files → 选这两个文件，
-然后在 `main.c` 里调用 `MUSIC_Play()` 即可。
-注意那套逻辑依赖 `bsp_delay` 的阻塞延时，与当前的 toggle 版本可以共存，但要自己安排按键优先级。
+早期版本用蜂鸣器演奏《Axel F》节奏（长短音打拍子，约 16.6 秒，支持 K2 中途停止）。
+那套代码（`bsp_music.c/.h`）不参与当前工程的编译，属于孤立文件，**已从仓库删除**，
+以免 clone 下来分不清哪些文件真正在工程里。
+
+需要时从历史提交取回：
+
+```bash
+git show 43d1d01:User/beep/bsp_music.c > User/beep/bsp_music.c
+git show 43d1d01:User/beep/bsp_music.h > User/beep/bsp_music.h
+```
+
+注意两点：一是**板载是有源蜂鸣器，音高固定**，那套代码只能还原节奏、还原不了旋律；
+二是它依赖阻塞式 `Delay_ms`，与现在的 toggle 写法可以共存，但要自己安排按键优先级。
