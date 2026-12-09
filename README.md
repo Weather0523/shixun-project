@@ -167,6 +167,10 @@ git show 43d1d01:Libraries/FWlib/src/stm32f10x_adc.c > Libraries/FWlib/src/stm32
 然后在 Keil 里右键 `FWLB` 分组 → Add Existing Files 加进去即可。`.h` 已经在，
 不需要改 IncludePath。
 
+工程里的头文件搜索路径也已清理，只保留 7 个真实存在的目录
+（`CMSIS`、`FWlib/inc`、`User`、`User/Led`、`User/SysTick`、`User/Key`、`User/beep`），
+模板遗留的 `User/usart`、`User/ds18b20`、`User/lcd` 三个空路径已删除。
+
 ## 五、烧录（串口 ISP，FlyMcu）
 
 1. 板上 **BOOT0 跳帽接到 3V3**（进入系统存储器 ISP 模式），复位一次。
