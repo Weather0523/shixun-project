@@ -16,7 +16,7 @@ Keil5 / ARMCC V5（AC5）。**全程不使用硬件定时器（TIM）。**
 
 | 目录/文件 | 说明 |
 |---|---|
-| `User/` | 应用代码：main + key / beep / led / delay 四个驱动（9 个文件） |
+| `User/` | 应用代码：main + key / beep / led / delay 四个驱动（9 个），另含标准库配置 `stm32f10x_conf.h` 与中断模板 `stm32f10x_it.c/.h`（3 个），共 12 个 |
 | `Libraries/` | CMSIS 内核/启动文件 + 标准外设库 V3.5.0，**只保留本工程实际编译的 6 个 `.c`/`.s` 及全部头文件**（32 个文件） |
 | `Project/RVMDK（uv4）/` | Keil5 工程文件 + 调试配置（路径全为相对路径，clone 后可直接打开） |
 | `Firmware/Hex_ZH.hex` | **已编译好的固件**，可直接用 FlyMcu 烧录，不必先装 Keil |
