@@ -1,36 +1,63 @@
 #ifndef __BSP_LED_H
 #define __BSP_LED_H
 
+/* ============================================================================
+ * 文件：bsp_led.h
+ * 作用：板载 RGB 三色 LED 的引脚定义与控制接口
+ *
+ * ── LED 接在哪儿（依据原理图 D3 / RGBLED_5MM）──────────────────────────
+ *   三只 LED 的【阳极（正极）共同接到 3V3】，阴极（负极）各自经限流电阻到 MCU：
+ *       LED_R -- R26 --> PB5   （红）
+ *       LED_G -- R24 --> PB0   （绿）
+ *       LED_B -- R44 --> PB1   （蓝）
+ *
+ *   电流只能从 3V3 流向引脚，所以：
+ *       引脚输出【低电平】= 有电流通过 = 亮
+ *       引脚输出【高电平】= 两端都是 3V3 = 没有电流 = 灭
+ *
+ *   ★ 这跟蜂鸣器（高电平响）正好相反。这是本工程最容易写反的一处，
+ *     照抄蜂鸣器的写法，现象会变成"按一下灯灭、再按一下灯亮"。
+ *
+ *   顺带一个概念：这种"阳极共接正电源"的结构叫【共阳】，
+ *   反过来"阴极共接地"叫【共阴】，共阴则是高电平点亮。
+ * ==========================================================================*/
+
 #include "stm32f10x.h"
 
-/* 板载 RGB LED 的连接（野火 F103 指南者，原理图 D3 / RGBLED_5MM）：
- *   三只 LED 的阳极共接 3V3，阴极各自经限流电阻接到 MCU：
- *     LED_R -- R26 -- PB5
- *     LED_G -- R24 -- PB0
- *     LED_B -- R44 -- PB1
- * => 引脚输出【低电平】点亮，输出高电平熄灭。
- *    注意：这与蜂鸣器（高电平响）的极性正好相反，别写反。
- */
-#define LED_GPIO_CLK     RCC_APB2Periph_GPIOB
-#define LED_GPIO_PORT    GPIOB
+#define LED_GPIO_CLK     RCC_APB2Periph_GPIOB   /* GPIOB 的时钟开关 */
+#define LED_GPIO_PORT    GPIOB                  /* 端口 B */
 
-#define LED_R_PIN        GPIO_Pin_5
-#define LED_G_PIN        GPIO_Pin_0
-#define LED_B_PIN        GPIO_Pin_1
+/* ── 三个颜色对应的引脚 ─────────────────────────────────────────────────
+ * GPIO_Pin_5 本质是 (1 << 5) = 0x0020，也就是"第 5 位是 1"。
+ * 一个 16 位变量里，每一位对应一个引脚，所以可以用按位或 | 拼起来一次操作多个。
+ * ---------------------------------------------------------------------- */
+#define LED_R_PIN        GPIO_Pin_5     /* PB5 红 */
+#define LED_G_PIN        GPIO_Pin_0     /* PB0 绿 */
+#define LED_B_PIN        GPIO_Pin_1     /* PB1 蓝 */
+
+/* 三个引脚合在一起：0x0020 | 0x0001 | 0x0002 = 0x0023
+ * 传这个值进去就等于"三个一起操作"，省得写三次函数调用。
+ * 前面的 (uint16_t) 是强制类型转换，只是让编译器不报类型警告。 */
 #define LED_ALL_PIN      (uint16_t)(LED_R_PIN | LED_G_PIN | LED_B_PIN)
 
-/* 低电平点亮 */
-#define LED_ON_LEVEL     Bit_RESET
-#define LED_OFF_LEVEL    Bit_SET
+/* ── 点亮/熄灭对应的电平（注意是反的）──────────────────────────────────
+ * 之所以先定义成两个宏、而不是代码里直接写 0 和 1，
+ * 是为了让"极性"这件事只存在于一个地方：将来换成共阴 LED，只改这两行。
+ * ---------------------------------------------------------------------- */
+#define LED_ON_LEVEL     Bit_RESET      /* 低电平 -> 亮 */
+#define LED_OFF_LEVEL    Bit_SET        /* 高电平 -> 灭 */
 
-/* 对象级接口（三色一起控制，够作业用；要单色控制直接用下面的宏） */
-void    LED_GPIO_Config(void);
-void    LED_AllOn(void);
-void    LED_AllOff(void);
-uint8_t LED_Toggle(void);          /* 返回切换后的状态：1=亮 0=灭 */
+/* ── 对外接口 ─────────────────────────────────────────────────────────
+ * 分两组：
+ *   整体控制（三色一起）—— 作业够用，一句话就能亮/灭/翻转；
+ *   单色控制（指定 pins）—— 想只亮红灯时用。
+ * ---------------------------------------------------------------------- */
+void    LED_GPIO_Config(void);   /* 初始化三个引脚为推挽输出，并先全灭 */
+void    LED_AllOn(void);         /* 三色全亮（混成偏白，最显眼）        */
+void    LED_AllOff(void);        /* 三色全灭                            */
+uint8_t LED_Toggle(void);        /* 亮<->灭 切换，返回切换后状态 1=亮 0=灭 */
 
-/* 单色控制 */
-void    LED_On(uint16_t pins);
-void    LED_Off(uint16_t pins);
+void    LED_On(uint16_t pins);   /* 点亮指定颜色，pins 可传 LED_R_PIN 等 */
+void    LED_Off(uint16_t pins);  /* 熄灭指定颜色                          */
 
 #endif /* __BSP_LED_H */

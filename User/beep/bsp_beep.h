@@ -1,23 +1,45 @@
 #ifndef __BSP_BEEP_H
 #define __BSP_BEEP_H
 
+/* ============================================================================
+ * 文件：bsp_beep.h
+ * 作用：蜂鸣器的引脚定义 + 控制接口
+ *
+ * ── 蜂鸣器是怎么被驱动的（依据原理图）──────────────────────────────────
+ *   PA8(BEEP) --R19(1K)--> Q4(S8050, NPN) 基极，R12(10K) 做基极下拉
+ *   Q4 发射极 -> GND，集电极 -> BEEP1 负极；BEEP1 正极 -> 3V3，D6(IN4148) 续流
+ *
+ *   为什么中间要过一个三极管？因为单片机引脚最多只能输出几十毫安，
+ *   而蜂鸣器要几百毫安，直接接会把引脚甚至芯片烧掉。三极管在这里当"开关"：
+ *   基极给一点电流（PA8 输出高），集电极到发射极就导通，蜂鸣器得电发声。
+ *   NPN 的规则就是：基极为高 -> 导通；基极为低 -> 截止。
+ *   => 所以 PA8 输出高电平，蜂鸣器响；输出低电平，停。高电平有效。
+ *
+ * ── 这颗蜂鸣器是"有源"的 ───────────────────────────────────────────────
+ * 内部自带振荡电路，只要给它直流电压，它就按自己固定的音高（约 2.7kHz）响。
+ * 所以不需要 PWM、不需要调频率，给高电平它就一直响，拉低就停。
+ * 代价是音高改不了 —— 这也是为什么本工程只能做节奏、做不了旋律。
+ * ==========================================================================*/
+
 #include "stm32f10x.h"
 
-/* 蜂鸣器在原理图中的连接（野火 F103 指南者）：
- *   PA8(BEEP) --R19(1K)--> Q4(S8050, NPN) 基极，R12(10K) 基极下拉
- *   Q4 发射极接 GND，集电极接 BEEP1 负极；BEEP1 正极接 3V3，D6(IN4148) 续流
- * => PA8 输出高电平，Q4 导通，蜂鸣器响；输出低电平则停。高电平有效。
- */
-#define BEEP_GPIO_CLK    RCC_APB2Periph_GPIOA
-#define BEEP_GPIO_PORT   GPIOA
-#define BEEP_GPIO_PIN    GPIO_Pin_8
+#define BEEP_GPIO_CLK    RCC_APB2Periph_GPIOA   /* GPIOA 的时钟开关 */
+#define BEEP_GPIO_PORT   GPIOA                  /* 端口 A */
+#define BEEP_GPIO_PIN    GPIO_Pin_8             /* PA8 = TIM1_CH1，本例不用定时器 */
 
-/* 输出高/低电平控制三极管 */
-#define BEEP_ON()        GPIO_SetBits(BEEP_GPIO_PORT, BEEP_GPIO_PIN)
-#define BEEP_OFF()       GPIO_ResetBits(BEEP_GPIO_PORT, BEEP_GPIO_PIN)
+/* ── 用宏把"置高/拉低"包起来，全工程不要直接写寄存器 ─────────────────────
+ * GPIO_SetBits  ：把指定引脚输出高电平（置 1）
+ * GPIO_ResetBits：把指定引脚输出低电平（清 0）
+ *
+ * 为什么不直接在代码里调这两个函数，而要包一层 BEEP_ON()？
+ *   ① 可读性：BEEP_ON() 一眼就知道是"让蜂鸣器响"，比 GPIO_SetBits 直观；
+ *   ② 可移植：将来换成低电平驱动的电路，只改这两行，别的文件一个字不用动。
+ * ---------------------------------------------------------------------- */
+#define BEEP_ON()        GPIO_SetBits(BEEP_GPIO_PORT, BEEP_GPIO_PIN)    /* 响 */
+#define BEEP_OFF()       GPIO_ResetBits(BEEP_GPIO_PORT, BEEP_GPIO_PIN)  /* 停 */
 
-void    BEEP_GPIO_Config(void);
-void    BEEP_Sound(uint16_t ms);
-uint8_t BEEP_Toggle(void);          /* 返回切换后的状态：1=响 0=停 */
+void    BEEP_GPIO_Config(void);   /* 初始化 PA8 为推挽输出，并先静音 */
+void    BEEP_Sound(uint16_t ms);  /* 响 ms 毫秒后自动停（阻塞）      */
+uint8_t BEEP_Toggle(void);        /* 响<->停 切换，返回切换后状态：1=响 0=停 */
 
 #endif /* __BSP_BEEP_H */

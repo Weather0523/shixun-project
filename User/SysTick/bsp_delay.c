@@ -1,46 +1,79 @@
 #include "bsp_delay.h"
 
+/* ============================================================================
+ * 文件：bsp_delay.c
+ * 作用：用 SysTick 产生准确的时间延时
+ *
+ * ── 先搞清 SysTick 是什么 ────────────────────────────────────────────────
+ * SysTick 是 Cortex-M3 内核里的一个 24 位「递减计数器」，不是 STM32 的
+ * 外设定时器 TIM1~TIM8。它的工作方式只有三步：
+ *   ① 从 LOAD 寄存器里的初值开始，每来一个时钟减 1
+ *   ② 减到 0 时，硬件自动把 LOAD 重新装回去，继续下一轮（所以是周期性的）
+ *   ③ 同时把 CTRL 寄存器里的 COUNTFLAG 位置 1，等于告诉软件"这一轮走完了"
+ *
+ * ── 怎么用它量出准确的 1ms ──────────────────────────────────────────────
+ * SystemCoreClock = 72000000（72MHz，启动时由 SystemInit() 设好）
+ * 1ms 需要的计数 = 72000000 / 1000 = 72000 个
+ * 所以让 LOAD = 72000 - 1 = 71999，计数器从 71999 数到 0 正好 1ms。
+ * 为什么减 1：从 71999 减到 0 一共数了 72000 次，0 那一拍也算一次。
+ * ==========================================================================*/
+
 /**
-  * @brief  基于 SysTick 的毫秒级延时（查询方式，不占用中断）
-  * @param  ms: 延时时长，单位 ms
-  * @note   SysTick 时钟源取 HCLK，SystemCoreClock 由 system_stm32f10x.c
-  *         在 SystemInit() 中按 72MHz 初始化。
+  * @brief  毫秒级延时
+  * @param  ms: 要等多少毫秒
+  * @note   查询式写法：不开中断、不写中断服务函数，就是"看着秒表死等"。
+  *         好处是简单、不会和别处的中断打架；
+  *         坏处是等待期间 CPU 什么也干不了（这叫阻塞）。
   */
 void Delay_ms(uint32_t ms)
 {
     uint32_t ticks;
 
-    if (ms == 0) return;
+    if (ms == 0U)                 /* 要求等 0 毫秒，直接返回，免得白忙一场 */
+    {
+        return;
+    }
 
-    /* 1ms 需要的 SysTick 计数个数 */
-    ticks = SystemCoreClock / 1000U;
+    /* SystemCoreClock 是个全局变量，值就是 CPU 主频 72000000 */
+    ticks = SystemCoreClock / 1000U;   /* 72000000/1000 = 72000，即 1ms 的计数 */
 
-    SysTick->LOAD = ticks - 1U;
-    SysTick->VAL  = 0U;
-    SysTick->CTRL = SysTick_CTRL_CLKSOURCE_Msk | SysTick_CTRL_ENABLE_Msk;
+    SysTick->LOAD = ticks - 1U;   /* ① 告诉计数器"每个周期数 72000 下"        */
+    SysTick->VAL  = 0U;           /* ② 清掉当前计数值，让它从 LOAD 重新开始    */
+    SysTick->CTRL = SysTick_CTRL_CLKSOURCE_Msk   /* ③ 时钟源选内核时钟 72MHz */
+                  | SysTick_CTRL_ENABLE_Msk;     /*    并按下"启动"键        */
 
     while (ms--)
     {
-        /* COUNTFLAG 在计数到 0 时由硬件置位，读取后自动清零 */
+        /* COUNTFLAG 是"这一轮数完了"的标志，硬件置 1；
+           读一次 CTRL 寄存器它就自动清 0（硬件自动做，不用我们清）。
+           所以下面这个空循环每 1ms 放行一次，循环 ms 次就是 ms 毫秒。 */
         while ((SysTick->CTRL & SysTick_CTRL_COUNTFLAG_Msk) == 0U)
         {
+            /* 空循环，等硬件把标志置起来 */
         }
     }
 
-    SysTick->CTRL = 0U;
+    SysTick->CTRL = 0U;           /* 用完把计数器关掉，避免影响以后可能要用的地方 */
 }
 
 /**
-  * @brief  微秒级延时（空循环，用于按键消抖级别的短延时）
-  * @param  us: 延时时长，单位 us
+  * @brief  微秒级延时（精度不高，只用于几十微秒这种很短的空隙）
+  * @param  us: 要等多少微秒
+  * @note   用空循环凑时间，靠"一条指令大约多少个时钟周期"估出来，
+  *         所以受编译优化等级、分支预测影响，误差在几十纳秒量级。
+  *         本工程只在需要极短等待时用它，按键消抖用的是 Delay_ms(20)。
   */
 void Delay_us(uint32_t us)
 {
     uint32_t i;
 
-    /* 72MHz 下每次循环约 8 个机器周期，约 0.11us，按比例缩放到 0.9 倍保证不短于标称值 */
+    /* __NOP() 是"空操作"汇编指令，执行一次约 1 个时钟周期。
+       72MHz 下每次 for 循环（自增 + 比较 + 跳转）大约 8 个周期，
+       折算约 0.11us。乘 8 是为了让标称时间不短于实际需要的时间。 */
     for (i = 0U; i < us * 8U; i++)
     {
         __NOP();
     }
 }
+
+/*********************************************END OF FILE**********************/
