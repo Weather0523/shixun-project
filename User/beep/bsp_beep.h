@@ -16,7 +16,8 @@
 #define BEEP_ON()        GPIO_SetBits(BEEP_GPIO_PORT, BEEP_GPIO_PIN)
 #define BEEP_OFF()       GPIO_ResetBits(BEEP_GPIO_PORT, BEEP_GPIO_PIN)
 
-void BEEP_GPIO_Config(void);
-void BEEP_Sound(uint16_t ms);
+void    BEEP_GPIO_Config(void);
+void    BEEP_Sound(uint16_t ms);
+uint8_t BEEP_Toggle(void);          /* 返回切换后的状态：1=响 0=停 */
 
 #endif /* __BSP_BEEP_H */

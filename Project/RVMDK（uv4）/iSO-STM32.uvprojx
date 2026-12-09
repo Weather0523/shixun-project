@@ -478,15 +478,20 @@
               <FileType>5</FileType>
               <FilePath>..\..\User\beep\bsp_beep.h</FilePath>
             </File>
+          </Files>
+        </Group>
+        <Group>
+          <GroupName>BSP_LED</GroupName>
+          <Files>
             <File>
-              <FileName>bsp_music.c</FileName>
+              <FileName>bsp_led.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\..\User\beep\bsp_music.c</FilePath>
+              <FilePath>..\..\User\Led\bsp_led.c</FilePath>
             </File>
             <File>
-              <FileName>bsp_music.h</FileName>
+              <FileName>bsp_led.h</FileName>
               <FileType>5</FileType>
-              <FilePath>..\..\User\beep\bsp_music.h</FilePath>
+              <FilePath>..\..\User\Led\bsp_led.h</FilePath>
             </File>
           </Files>
         </Group>
