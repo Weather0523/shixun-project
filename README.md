@@ -5,24 +5,58 @@ Keil5 / ARMCC V5（AC5）。**全程不使用硬件定时器（TIM）。**
 
 ## 功能
 
-| 按键 | 动作 |
+| 按键 / 外设 | 动作 |
 |---|---|
 | **K1（PA0）** | 按一下 LED 亮，再按一下灭 |
 | **K2（PC13）** | 按一下蜂鸣器响，再按一下停 |
+| **串口 USART1（PA9-TX / PA10-RX）** | 按 RESET 后主动发一行提示给电脑；之后电脑发什么就原样返回（回显 echo） |
 
-两个按键互相独立：LED 亮着的时候照样可以开关蜂鸣器。
+两个按键互相独立：LED 亮着的时候照样可以开关蜂鸣器。串口回显和按键也互不干扰，可以同时用。
+
+## ★ 串口回显实验（本次新增）
+
+接上 USB 线，电脑打开串口助手（如 FlyMcu 自带的串口调试），设成 **COM 口 + 115200 + 8N1**：
+
+1. 按一下板上的 **RESET** 键，程序从头运行，串口会主动发一行：
+   ```
+   USART1 ready. 115200 8N1. Type anything to echo.
+   ```
+2. 之后在串口助手里随便输入字符发送，发什么就原样返回什么（例如发 `ABC` 回 `ABC`）。
+3. 这是**轮询回显**：主循环一遍遍查"收到字节了吗"，收到就发回，**不用定时器、不用串口中断**。
+
+串口驱动在 `User/USART/bsp_usart.c/.h`，两个模式的主循环里都加了 `USART1_ReceiveEcho()`，
+所以不管按键跑中断版还是循环版，串口回显都正常。
+
+## ★ 两种按键检测方式对比（本次重点）
+
+同样的功能，用两种方式实现，方便对比学习：
+
+| 模式 | 原理 | 默认？ |
+|---|---|---|
+| **中断模式** | 按键按下触发外部中断（EXTI0 / EXTI15_10），CPU 被打断去处理，主循环空转 | **默认启用** |
+| **循环模式** | `while(1)` 里反复调用 `KEY_Scan()` 扫描按键（轮询） | 对比时切换 |
+
+**切换方法**：只改 `User/App/app_mode.h` 第 25 行的 `APP_MODE` 一个宏，重新编译下载：
+
+```c
+#define APP_MODE    APP_MODE_INTERRUPT   /* 中断版（默认） */
+#define APP_MODE    APP_MODE_POLLING     /* 循环版 */
+```
+
+两种模式在编译时就二选一（条件编译），不会同时生效，所以不存在"按一次被处理两遍"的问题。
+中断版的消抖用**纯软件空循环**实现，没用 TIM 也没用 SysTick，严格满足"不用定时器"。
 
 ## 〇、仓库内容
 
 | 目录/文件 | 说明 |
 |---|---|
-| `User/` | 应用代码：main + key / beep / led / delay 四个驱动（9 个），另含标准库配置 `stm32f10x_conf.h` 与中断模板 `stm32f10x_it.c/.h`（3 个），共 12 个 |
-| `Libraries/` | CMSIS 内核/启动文件 + 标准外设库 V3.5.0，**只保留本工程实际编译的 6 个 `.c`/`.s` 及全部头文件**（32 个文件） |
+| `User/` | 应用代码：main + key / beep / led / delay / **usart** 五个驱动 + **App 模式选择/中断/循环三个文件**（14 个），另含标准库配置 `stm32f10x_conf.h` 与中断模板 `stm32f10x_it.c/.h`（3 个），共 17 个 |
+| `Libraries/` | CMSIS 内核/启动文件 + 标准外设库 V3.5.0，**只保留本工程实际编译的 8 个 `.c`/`.s`（含 `stm32f10x_exti.c` 和新增 `stm32f10x_usart.c`）及全部头文件**（34 个文件） |
 | `Project/RVMDK（uv4）/` | Keil5 工程文件 + 调试配置（路径全为相对路径，clone 后可直接打开） |
-| `Firmware/Hex_ZH.hex` | **已编译好的固件**，可直接用 FlyMcu 烧录，不必先装 Keil |
+| `Firmware/Hex_ZH.hex` | **已编译好的固件（中断版）**，可直接用 FlyMcu 烧录，不必先装 Keil |
 | `Output/`、`Listing/` | 编译产物，已在 `.gitignore` 中排除，Keil 编译时自动生成 |
 
-全仓库共 50 个文件。库文件不是"整套拷进来"的，见第四节「为什么 Libraries 只有 32 个文件」。
+库文件不是"整套拷进来"的，见第四节「为什么 Libraries 只保留这些文件」。
 
 ## 一、硬件连接（依据《野火_指南者原理图_2020-05-06.pdf》）
 
@@ -31,6 +65,8 @@ Keil5 / ARMCC V5（AC5）。**全程不使用硬件定时器（TIM）。**
 | KEY1（丝印 K1） | **PA0** | PA0 —R7(1K)— 节点；节点 —R4(4.7K)— GND，C6(104) 到 3V3；K1 按下把节点接到 **3V3** | **高电平有效** |
 | KEY2（丝印 K2） | **PC13** | 同上，R11(1K)、R5(4.7K) 下拉 | **高电平有效** |
 | 蜂鸣器 BEEP1 | **PA8** | PA8 —R19(1K)— Q4(S8050, NPN) 基极，R12(10K) 基极下拉；Q4 发射极→GND，集电极→BEEP1 负极；BEEP1 正极→3V3，D6(IN4148) 续流 | **高电平响** |
+| 串口 USART1-TX | **PA9** | PA9 复用推挽输出，经板载 CH340 转 USB 接电脑 | TTL 电平 |
+| 串口 USART1-RX | **PA10** | PA10 浮空输入，接 CH340 输出 | TTL 电平 |
 | RGB LED D3（红） | **PB5** | 阳极共接 3V3，阴极经 R26 到 PB5 | **低电平亮** |
 | RGB LED D3（绿） | **PB0** | 阳极共接 3V3，阴极经 R24 到 PB0 | **低电平亮** |
 | RGB LED D3（蓝） | **PB1** | 阳极共接 3V3，阴极经 R44 到 PB1 | **低电平亮** |
@@ -46,18 +82,24 @@ Keil5 / ARMCC V5（AC5）。**全程不使用硬件定时器（TIM）。**
 
 ```
 User/
-├── main.c                 主流程：K1 切 LED、K2 切蜂鸣器（各一个 if，互不影响）
-├── Key/bsp_key.c/.h       按键：20ms 消抖 + 等松手，返回"一次按下"这一事件
+├── main.c                 只做三件事：初始化 GPIO -> APP_Key_Init() -> APP_MainLoop()
+├── App/
+│   ├── app_mode.h         ★ 模式总开关：APP_MODE 宏选中断/循环，默认中断
+│   ├── app_interrupt.c    中断模式：EXTI0/EXTI15_10 + NVIC + 中断服务函数
+│   └── app_polling.c      循环模式：while(1) 里 KEY_Scan 扫按键（对比用）
+├── Key/bsp_key.c/.h       按键底层：20ms 消抖 + 等松手（循环模式用）
 ├── beep/bsp_beep.c/.h     蜂鸣器：PA8 高/低 + BEEP_Toggle()
 ├── Led/bsp_led.c/.h       LED：PB5/PB0/PB1 低电平点亮 + LED_Toggle()
-├── SysTick/bsp_delay.c/.h SysTick 查询式 Delay_ms（72MHz），供按键消抖使用
+├── USART/bsp_usart.c/.h   串口：USART1 初始化 + 发字符串 + 轮询回显（本次新增）
+├── SysTick/bsp_delay.c/.h SysTick 查询式 Delay_ms（72MHz），供循环模式消抖使用
 ├── stm32f10x_conf.h       标准库裁剪配置：决定 #include 哪些外设头文件
-└── stm32f10x_it.c/.h      中断服务函数模板（本工程不开中断，仅保留标准写法）
+└── stm32f10x_it.c/.h      中断服务函数模板（本工程的中断函数写在 app_interrupt.c）
 ```
 
-按"职责"分文件而不是按引脚数量：`main.c` 只说"谁触发什么"，一行寄存器操作都没有；
-`bsp_beep.c` 只管怎么让 PA8 变高变低，不知道什么是节奏；`bsp_led.c` 只管 PB0/PB1/PB5。
-这样换引脚、换驱动形式都只改一个文件。
+按"职责"分文件而不是按引脚数量：`main.c` 一行寄存器操作都没有，只把控制权交给选中的模式；
+`bsp_beep.c` 只管 PA8，`bsp_led.c` 只管 PB0/PB1/PB5；
+`app_interrupt.c` / `app_polling.c` 只管"怎么发现按键被按下"这一件事。
+这样换引脚、换检测方式都只改一个文件。
 
 ## 二·补 代码注释与阅读顺序（给初学者）
 
@@ -73,11 +115,15 @@ User/
 
 **建议阅读顺序**（约 40 分钟能通读一遍）：
 
-1. `main.c` —— 先弄清"谁触发什么"，整个程序只有两个动作
-2. `bsp_key.h`、`bsp_beep.h`、`bsp_led.h` —— 看引脚宏，理解"高电平有效/低电平点亮"这组相反极性
-3. `bsp_key.c` 的 `KEY_Scan()` —— **本文档里技术含量最高的一段**：为什么必须消抖、为什么必须等松手
-4. `bsp_beep.c` / `bsp_led.c` —— 都只有十几行，重点看 `Toggle()` 为什么读输出寄存器
-5. `bsp_delay.c` —— 最后看，SysTick 的 72000 怎么算出来的
+1. `main.c` —— 先弄清整体骨架：初始化 + 把控制权交给模式
+2. `App/app_mode.h` —— 看模式开关，理解"为什么两个模式只能二选一"
+3. `App/app_interrupt.c` —— **本次重点**：AFIO 时钟 → 引脚映射 EXTI → NVIC → 中断服务函数，四步走
+4. `App/app_polling.c` —— 对比用，就是老式 while(1) 轮询
+5. `bsp_usart.h` / `bsp_usart.c` —— **本次新增**：串口 TX/RX 引脚、8N1、轮询回显怎么写
+6. `bsp_key.h`、`bsp_beep.h`、`bsp_led.h` —— 看引脚宏，理解"高电平有效/低电平点亮"这组相反极性
+7. `bsp_key.c` 的 `KEY_Scan()` —— 循环模式的消抖：为什么必须消抖、为什么必须等松手
+8. `bsp_beep.c` / `bsp_led.c` —— 重点看 `Toggle()` 为什么读输出寄存器
+9. `bsp_delay.c` —— 最后看，SysTick 的 72000 怎么算出来的
 
 **几个初学者最常卡住的概念，代码里都有就地解释**：
 
@@ -95,8 +141,11 @@ User/
   引脚给高电平它就一直响，给低就停，**不需要 PWM 也不需要计时**。这也是为什么本工程
   能用"再按一次就停"的最简写法实现。
 - **LED**：推挽输出高/低即可，静态点亮同样不需要定时器。
-- 唯一的时间等待是 `KEY_Scan()` 里的 **20ms 消抖**，用的是 Cortex-M3 内核自带的
-  SysTick 计数器（查询标志位，不开中断），不属于片上外设定时器。
+- 时间等待只有 20ms 按键消抖，两种模式的实现不同：
+  - **中断模式（默认）**：`app_interrupt.c` 里的 `APP_SoftwareDelayMs()`，**纯软件空循环**数圈数，
+    既不用 TIM 也不用 SysTick，最严格地满足"不用定时器"。
+  - **循环模式**：`KEY_Scan()` 用 Cortex-M3 内核自带的 SysTick 查询标志位（不开中断），
+    不属于片上外设定时器。
 
 ### 两个 toggle 怎么写
 
@@ -130,28 +179,32 @@ uint8_t LED_Toggle(void)
 打开工程：`Project\RVMDK（uv4）\iSO-STM32.uvprojx`，按 F7 编译，
 输出在 `Output\Hex_ZH.hex`（该目录不入库，编译时自动创建）。
 
-本次已在 Keil 5.36 / ARMCC V5.06 下编译通过：**0 Error, 0 Warning**，
-Code 1344 字节 + RO 336 字节，目标器件 STM32F103ZE（同系列 HD 启动文件）。
+本次已在 Keil 5.36 / ARMCC V5.06 下编译通过：**0 Error, 0 Warning**。
+默认中断模式：Code 2628 / RO 336 / RW 20 / ZI 1028；切到循环模式：Code 2148 / RO 336 / RW 40 / ZI 1024
+（循环版小一些，因为它不带 EXTI/NVIC 初始化代码；两版都含串口代码，所以比加串口前的 1852/1372 大了一块）。
+目标器件 STM32F103ZE（同系列 HD 启动文件）。两种模式都已实际编译验证为 0 Error 0 Warning。
 
 **不想装 Keil 也可以**：仓库里的 `Firmware/Hex_ZH.hex` 就是这次编译的产物，
 直接烧录即可，见下一节。
 
-### 为什么 Libraries 只有 32 个文件
+### 为什么 Libraries 只保留这些文件
 
-标准外设库一拷就是整套（59 个文件、4.2 万行），但本工程**实际参与编译的只有 6 个**：
+标准外设库一拷就是整套（59 个文件、4.2 万行），但本工程**实际参与编译的只有 7 个**：
 
 | 文件 | 作用 |
 |---|---|
 | `CMSIS/startup/startup_stm32f10x_hd.s` | 启动文件：设置堆栈、复位向量表，跳转到 `main()` |
 | `CMSIS/core_cm3.c` | Cortex-M3 内核函数 |
 | `CMSIS/system_stm32f10x.c` | 系统时钟初始化（把主频配到 72MHz） |
-| `FWlib/src/misc.c` | NVIC 中断向量配置 |
-| `FWlib/src/stm32f10x_gpio.c` | GPIO 驱动 |
-| `FWlib/src/stm32f10x_rcc.c` | 时钟（RCC）驱动 |
+| `FWlib/src/misc.c` | NVIC 中断向量配置（中断模式用） |
+| `FWlib/src/stm32f10x_gpio.c` | GPIO 驱动 + `GPIO_EXTILineConfig`（引脚映射到 EXTI） |
+| `FWlib/src/stm32f10x_rcc.c` | 时钟（RCC）驱动，含 AFIO 时钟开关 |
+| `FWlib/src/stm32f10x_exti.c` | EXTI 外部中断驱动（中断模式用） |
+| `FWlib/src/stm32f10x_usart.c` | **本次新增**：USART 串口驱动（回显用） |
 
-其余 20 个外设 `.c`（ADC / CAN / I2C / SPI / TIM / USART / DMA …）和 7 个其他型号的
-启动文件都没进工程，已删除。**删除后重新编译验证仍是 0 Error 0 Warning、Code 1344 字节不变**，
-因为它们本来就不参与链接。
+其余 18 个外设 `.c`（ADC / CAN / I2C / SPI / TIM / DMA …）和 7 个其他型号的
+启动文件都没进工程，已删除。因为它们本来就不参与链接，删掉不影响编译。
+（若以后要用到，用下面的 git 命令从历史取回 `stm32f10x_usart.c` 的办法同样适用。）
 
 **头文件全部保留**（`FWlib/inc/` 23 个）。原因：`User/stm32f10x_conf.h` 里 `#include` 了
 全部 22 个外设头，删任何一个都会直接编译失败。
@@ -159,17 +212,17 @@ Code 1344 字节 + RO 336 字节，目标器件 STM32F103ZE（同系列 HD 启�
 **以后加外设怎么办**（以 ADC 为例）：
 
 ```bash
-# 方式一：从 git 历史里取回单个文件
-git show 43d1d01:Libraries/FWlib/src/stm32f10x_adc.c > Libraries/FWlib/src/stm32f10x_adc.c
+# 方式一：从 git 历史里取回单个文件（本次恢复串口库就是这么做的）
+git show 7a5c9e6^:Libraries/FWlib/src/stm32f10x_usart.c > Libraries/FWlib/src/stm32f10x_usart.c
 # 方式二：找同学或野火光盘里的标准库 V3.5.0 拷回来
 ```
 
 然后在 Keil 里右键 `FWLB` 分组 → Add Existing Files 加进去即可。`.h` 已经在，
 不需要改 IncludePath。
 
-工程里的头文件搜索路径也已清理，只保留 7 个真实存在的目录
-（`CMSIS`、`FWlib/inc`、`User`、`User/Led`、`User/SysTick`、`User/Key`、`User/beep`），
-模板遗留的 `User/usart`、`User/ds18b20`、`User/lcd` 三个空路径已删除。
+工程里的头文件搜索路径只保留 9 个真实存在的目录
+（`CMSIS`、`FWlib/inc`、`User`、`User/Led`、`User/SysTick`、`User/Key`、`User/beep`、`User/App`、**`User/USART`**），
+模板遗留的 `User/usart`（小写，空）、`User/ds18b20`、`User/lcd` 三个空路径已删除。
 
 ## 五、烧录（串口 ISP，FlyMcu）
 
@@ -188,7 +241,9 @@ git show 43d1d01:Libraries/FWlib/src/stm32f10x_adc.c > Libraries/FWlib/src/stm32
 - 上电：LED 灭，蜂鸣器静音。
 - 按 **K1**：三色 LED 点亮（偏白）；再按一次熄灭。可反复。
 - 按 **K2**：蜂鸣器持续鸣叫；再按一次停止。可反复。
-- 按住不放只切换一次（`KEY_Scan()` 等松手后才返回）。
+- 按住不放只切换一次：中断模式在中断函数里等松手，循环模式由 `KEY_Scan()` 等松手。
+- 两种模式对外现象完全一致，区别只在"怎么发现按键被按下"——这正是对比的目的。
+- 按 **RESET**：串口助手收到一行 `USART1 ready...`；之后发什么就回什么，和按键互不影响。
 
 ## 附：旧的旋律节奏版本已移除
 

@@ -54,7 +54,7 @@
           <CreateLib>0</CreateLib>
           <CreateHexFile>1</CreateHexFile>
           <DebugInformation>1</DebugInformation>
-          <BrowseInformation>0</BrowseInformation>
+          <BrowseInformation>1</BrowseInformation>
           <ListingPath>..\..\Listing\</ListingPath>
           <HexFormatSelection>1</HexFormatSelection>
           <Merge32K>0</Merge32K>
@@ -339,7 +339,7 @@
               <MiscControls></MiscControls>
               <Define>STM32F10X_HD, USE_STDPERIPH_DRIVER</Define>
               <Undefine></Undefine>
-              <IncludePath>..\..\Libraries\CMSIS;..\..\Libraries\FWlib\inc;..\..\User;..\..\User\Led;..\..\User\SysTick;..\..\User\Key;..\..\User\beep</IncludePath>
+              <IncludePath>..\..\Libraries\CMSIS;..\..\Libraries\FWlib\inc;..\..\User;..\..\User\Led;..\..\User\SysTick;..\..\User\Key;..\..\User\beep;..\..\User\App;..\..\User\USART</IncludePath>
             </VariousControls>
           </Cads>
           <Aads>
@@ -438,6 +438,16 @@
               <FileType>1</FileType>
               <FilePath>..\..\Libraries\FWlib\src\stm32f10x_rcc.c</FilePath>
             </File>
+            <File>
+              <FileName>stm32f10x_exti.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\Libraries\FWlib\src\stm32f10x_exti.c</FilePath>
+            </File>
+            <File>
+              <FileName>stm32f10x_usart.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\Libraries\FWlib\src\stm32f10x_usart.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -507,6 +517,41 @@
               <FileName>bsp_delay.h</FileName>
               <FileType>5</FileType>
               <FilePath>..\..\User\SysTick\bsp_delay.h</FilePath>
+            </File>
+          </Files>
+        </Group>
+        <Group>
+          <GroupName>APP</GroupName>
+          <Files>
+            <File>
+              <FileName>app_mode.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\..\User\App\app_mode.h</FilePath>
+            </File>
+            <File>
+              <FileName>app_polling.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\User\App\app_polling.c</FilePath>
+            </File>
+            <File>
+              <FileName>app_interrupt.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\User\App\app_interrupt.c</FilePath>
+            </File>
+          </Files>
+        </Group>
+        <Group>
+          <GroupName>BSP_USART</GroupName>
+          <Files>
+            <File>
+              <FileName>bsp_usart.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\User\USART\bsp_usart.c</FilePath>
+            </File>
+            <File>
+              <FileName>bsp_usart.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\..\User\USART\bsp_usart.h</FilePath>
             </File>
           </Files>
         </Group>
