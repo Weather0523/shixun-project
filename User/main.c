@@ -3,8 +3,14 @@
  * 文件：main.c
  *
  * ── 干什么 ──────────────────────────────────────────────────────────────
- *   K1（PA0） ：按一下 三色 LED 亮，再按一下 灭
- *   K2（PC13）：按一下 蜂鸣器持续响，再按一下 停
+ *   上电：LED 用 SysTick 定时器每 500ms 自动换色，红→绿→蓝→红→绿→蓝……
+ *   串口发字符（115200 8N1，发一个字符即可，不用回车）：
+ *       1 = 三灯全亮   2 = 三灯全灭
+ *       3 = 蜂鸣器响   4 = 蜂鸣器停
+ *       0 = 全停（灯灭+蜂鸣器停+停止自动闪烁）
+ *   K1（PA0）：灯的亮/灭翻转（等效于交替发 1、2）
+ *   K2（PC13）：蜂鸣器响/停翻转（等效于交替发 3、4）
+ *   想恢复自动闪烁：按 RESET
  *
  * ── 本工程的核心：同一功能，两种方式对比 ──────────────────────────────
  *   【中断模式】按键按下触发外部中断，CPU 被打断去处理 —— 本次默认
@@ -23,7 +29,9 @@
 #include "bsp_beep.h"     /* 蜂鸣器：BEEP_GPIO_Config / BEEP_OFF         */
 #include "bsp_led.h"      /* LED：LED_GPIO_Config / LED_AllOff           */
 #include "bsp_usart.h"    /* 串口：USART1_Config / USART1_SendString     */
+#include "bsp_systick.h"  /* SysTick：SysTick_Init，1ms 定时器心跳       */
 #include "app_mode.h"     /* 模式总开关 + APP_Key_Init / APP_MainLoop     */
+#include "app_control.h"  /* 业务逻辑：LED 自动闪烁 + 串口命令 + 按键动作 */
 
 /**
   * @brief  主函数，程序从这里开始执行
@@ -39,9 +47,14 @@ int main(void)
     LED_GPIO_Config();
     KEY_GPIO_Config();
 
-    /* 上电初始状态：LED 全灭、蜂鸣器静音 */
-    LED_AllOff();
-    BEEP_OFF();
+    /* ── 第一步（续）：启动 SysTick 1ms 定时器心跳 ──────────────────────
+     * 有了这个心跳，CTRL_Init() 才能用它计时，实现 500ms 自动换色。
+     * 必须在用到毫秒计时的模块之前初始化。 */
+    SysTick_Init();
+
+    /* 上电初始状态：交给控制层设置——红灯亮并开始自动红绿蓝轮换、蜂鸣器静音。
+     * 想恢复这个初始状态，随时按 RESET 即可。 */
+    CTRL_Init();
 
     /* ── 第二步：按选中的模式做进一步初始化 ────────────────────────────
      * 循环模式：这里只是重复确认按键为输入（无额外动作）
@@ -52,7 +65,7 @@ int main(void)
      * 每次按 RESET 键，程序都从 main 开头重新跑一遍，所以这句话会再发一次。
      * 电脑端串口助手设成 115200、8N1，就能看到这行字。 */
     USART1_Config();
-    USART1_SendString("\r\nUSART1 ready. 115200 8N1. Type anything to echo.\r\n");
+    USART1_SendString("\r\nREADY 115200 8N1 | CMD: 1=LED on 2=LED off 3=BEEP on 4=BEEP off 0=ALL stop\r\n");
 
     /* ── 第四步：进入选中模式的主流程 ──────────────────────────────────
      * 循环模式：函数内部是 while(1)，不停扫按键，永不返回

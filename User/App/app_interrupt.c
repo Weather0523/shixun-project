@@ -32,6 +32,7 @@
 #include "bsp_led.h"
 #include "bsp_beep.h"
 #include "bsp_usart.h"
+#include "app_control.h"
 
 /* ── 纯软件毫秒延时（不依赖任何定时器）──────────────────────────────────
  * 原理：让 CPU 反复执行一个空循环，靠“数圈数”来耗掉时间。
@@ -104,11 +105,12 @@ void APP_MainLoop(void)
 {
     while (1)
     {
-        /* 空转等待中断，按键的事情由下面的 EXTI0_IRQHandler / EXTI15_10_IRQHandler 处理 */
-
-        /* 串口回显：一遍遍问“收到电脑发来的字节了吗”，收到就原样发回。
-         * 这是轮询（查询标志位），不占中断、不用定时器，和按键中断互不干扰。 */
-        USART1_ReceiveEcho();
+        /* 按键的事情由下面的 EXTI0_IRQHandler / EXTI15_10_IRQHandler 用中断处理。
+         * 主循环这里专心做两件“不需要被按键打断”的事：
+         *   ① 检查 500ms 到了没，到了就换 LED 颜色
+         *   ② 查串口有没有收到字符，收到就回显并执行 0~4 命令
+         * 两件事都在 CTRL_Task() 里，查询式，不卡循环。 */
+        CTRL_Task();
     }
 }
 
@@ -130,7 +132,7 @@ void EXTI0_IRQHandler(void)
         /* 再确认一次确实还按着（高电平），防止抖动造成误触发 */
         if (GPIO_ReadInputDataBit(KEY1_GPIO_PORT, KEY1_GPIO_PIN) == KEY_ON_LEVEL)
         {
-            LED_Toggle();                       /* 翻转 LED */
+            CTRL_LED_Toggle();              /* 翻转 LED（和串口 '1'/'2' 同一套动作） */
 
             /* 等松手，避免按住期间被当成按了很多次 */
             while (GPIO_ReadInputDataBit(KEY1_GPIO_PORT, KEY1_GPIO_PIN) == KEY_ON_LEVEL)
@@ -159,7 +161,7 @@ void EXTI15_10_IRQHandler(void)
 
         if (GPIO_ReadInputDataBit(KEY2_GPIO_PORT, KEY2_GPIO_PIN) == KEY_ON_LEVEL)
         {
-            BEEP_Toggle();                      /* 翻转蜂鸣器 */
+            CTRL_BEEP_Toggle();             /* 翻转蜂鸣器（和串口 '3'/'4' 同一套动作） */
 
             while (GPIO_ReadInputDataBit(KEY2_GPIO_PORT, KEY2_GPIO_PIN) == KEY_ON_LEVEL)
             {

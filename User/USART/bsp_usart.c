@@ -5,9 +5,10 @@
  * 作用：串口 USART1 的具体实现
  *
  * ── 本文件实现的三件事 ────────────────────────────────────────────────────
- *   1. USART1_Config()      初始化：开时钟、配引脚、设参数、使能串口
- *   2. USART1_SendString()  复位后主动发一段文字给电脑
- *   3. USART1_ReceiveEcho() 主循环里反复调用，收到一个字节就原样发回
+ *   1. USART1_Config()       初始化：开时钟、配引脚、设参数、使能串口
+ *   2. USART1_SendString()   复位后主动发一段文字给电脑
+ *   3. USART1_ReceiveByte()  主循环里反复调用，收到一个字节就交给业务层
+ *                            （回显和命令解析在 app_control.c 里做）
  *
  * ── 关于“轮询”和“不用定时器/中断” ───────────────────────────────────────
  *   接收用的是“查询标志位”的办法：主循环一遍遍问“收到数据了吗？”，
@@ -87,24 +88,25 @@ void USART1_SendString(const char *str)
 }
 
 /**
-  * @brief  轮询回显：查一下有没有收到字节，收到就原样发回
-  * @note   这个函数要放在 while(1) 里反复调用。
+  * @brief  轮询收取一个字节：收到就放进 *pByte 并返回 1，没收到返回 0
+  * @param  pByte: 指向“存放收到字节”的变量，由调用方提供
+  * @retval 1 = 收到一个字节；0 = 当前没有数据
+  * @note   放在 while(1) 里反复调用。查询 RXNE 标志，没数据立刻返回，不卡主循环。
   *
-  *         USART_FLAG_RXNE = 1 表示“接收寄存器非空，收到数据了”。
-  *         没收到就立刻返回，主循环继续去扫按键，不会卡住。
+  *         为什么必须先用 USART_ReceiveData() 读走？
+  *         读一次接收寄存器，硬件会自动清掉 RXNE 标志，
+  *         表示“这个字节取走了，可以收下一个”。不读会一直重复同一个字节。
   *
-  *         为什么要先 USART_ReceiveData() 读走？
-  *         因为读一次接收寄存器，硬件会自动把 RXNE 标志清掉，
-  *         表示“这个字节我取走了，可以收下一个了”。不读的话会一直重复同一个字节。
+  *         这里只负责“收”，不负责“回显和执行命令”——那些都在 app_control.c，
+  *         这样串口驱动层和业务层分开，职责清楚。
   */
-void USART1_ReceiveEcho(void)
+uint8_t USART1_ReceiveByte(uint8_t *pByte)
 {
-    uint16_t recv;
-
-    /* 查询：收到数据了吗？没收到（RESET）就直接返回，什么都不做 */
     if (USART_GetFlagStatus(USART1, USART_FLAG_RXNE) != RESET)
     {
-        recv = USART_ReceiveData(USART1);   /* 读走收到的字节（同时清 RXNE 标志） */
-        USART1_SendByte(recv);              /* 原样发回电脑 —— 这就是“回显” */
+        *pByte = (uint8_t)USART_ReceiveData(USART1);   /* 读走字节并清标志 */
+        return 1U;
     }
+
+    return 0U;
 }

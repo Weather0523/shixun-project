@@ -24,6 +24,7 @@
 #include "bsp_led.h"
 #include "bsp_beep.h"
 #include "bsp_usart.h"
+#include "app_control.h"
 
 /**
   * @brief  循环模式的初始化：按键引脚配成输入即可
@@ -44,21 +45,21 @@ void APP_MainLoop(void)
 {
     while (1)
     {
-        /* K1：按一次，LED 亮变灭、灭变亮 */
+        /* K1：按一次，LED 亮变灭、灭变亮（和串口 '1'/'2' 是同一套动作） */
         if (KEY_Scan(KEY1_GPIO_PORT, KEY1_GPIO_PIN) == KEY_PRESSED)
         {
-            LED_Toggle();
+            CTRL_LED_Toggle();
         }
 
-        /* K2：按一次，蜂鸣器响变停、停变响 */
+        /* K2：按一次，蜂鸣器响变停、停变响（和串口 '3'/'4' 是同一套动作） */
         if (KEY_Scan(KEY2_GPIO_PORT, KEY2_GPIO_PIN) == KEY_PRESSED)
         {
-            BEEP_Toggle();
+            CTRL_BEEP_Toggle();
         }
 
-        /* 串口回显：查询有没有收到电脑发来的字节，收到就原样发回。
-         * 轮询方式，不占中断、不用定时器。 */
-        USART1_ReceiveEcho();
+        /* 自动闪烁 + 串口命令：和中断模式调用的是同一个函数，功能完全一致。
+         * 轮询方式查询串口，不占中断。 */
+        CTRL_Task();
     }
 }
 

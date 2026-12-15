@@ -518,6 +518,16 @@
               <FileType>5</FileType>
               <FilePath>..\..\User\SysTick\bsp_delay.h</FilePath>
             </File>
+            <File>
+              <FileName>bsp_systick.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\User\SysTick\bsp_systick.c</FilePath>
+            </File>
+            <File>
+              <FileName>bsp_systick.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\..\User\SysTick\bsp_systick.h</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -537,6 +547,16 @@
               <FileName>app_interrupt.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\..\User\App\app_interrupt.c</FilePath>
+            </File>
+            <File>
+              <FileName>app_control.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\User\App\app_control.c</FilePath>
+            </File>
+            <File>
+              <FileName>app_control.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\..\User\App\app_control.h</FilePath>
             </File>
           </Files>
         </Group>

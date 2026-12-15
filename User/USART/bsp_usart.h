@@ -37,6 +37,6 @@
 void USART1_Config(void);                   /* 初始化串口（配置引脚+参数+使能） */
 void USART1_SendByte(uint16_t byte);        /* 发送一个字节                     */
 void USART1_SendString(const char *str);    /* 发送一整串字符串（以 '\0' 结尾） */
-void USART1_ReceiveEcho(void);              /* 轮询回显：收到什么就发回什么     */
+uint8_t USART1_ReceiveByte(uint8_t *pByte); /* 轮询收取一个字节：返回1=收到    */
 
 #endif /* __BSP_USART_H */

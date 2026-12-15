@@ -138,7 +138,10 @@ void PendSV_Handler(void)
   */
 void SysTick_Handler(void)
 {
-
+    /* 本工程的 SysTick 中断服务函数实际写在 bsp_systick.c 里
+     * （因为本文件 stm32f10x_it.c 未加入 Keil 工程，不参与编译）。
+     * 这里保留空函数只是维持模板原样；若将来把本文件加入工程，
+     * 记得删掉这个函数，否则会和 bsp_systick.c 里的强定义重复。 */
 }
 
 
