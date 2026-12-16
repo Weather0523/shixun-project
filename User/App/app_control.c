@@ -108,6 +108,18 @@ static void LED_EnterManual(void)
 }
 
 /**
+  * @brief  【FreeRTOS 版专用】查询是否处于自动闪烁模式
+  * @note   裸机版的换色逻辑在本文件内部（CTRL_LedBlinkTask）；
+  *         FreeRTOS 版把换色挪到了 app_freertos.c 的 Task_LED 里，
+  *         那个任务需要知道“有没有被命令接管”，就用这个函数问一声。
+  *         两种模式共用同一份 s_ledAuto 状态，所以行为完全一致。
+  */
+uint8_t CTRL_IsLedAuto(void)
+{
+    return s_ledAuto;
+}
+
+/**
   * @brief  500ms 自动换色任务
   * @note   放在主循环里反复调用。只有处于自动模式才干活。
   *         用“无符号减法”算时间差，天然处理计数溢出回绕。

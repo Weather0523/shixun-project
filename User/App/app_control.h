@@ -30,6 +30,11 @@ void CTRL_Init(void);            /* 上电初始化：进入自动闪烁模式�
 
 void CTRL_Task(void);            /* 主循环里反复调用：处理 500ms 闪烁 + 串口命令 */
 
+/* FreeRTOS 版专用：查询当前是否处于“自动闪烁”模式。
+ * LED 任务每 500ms 调一次——返回 1 才换色，返回 0 说明有人用命令/按键
+ * 接管了灯，LED 任务就不动它。裸机版不使用这个函数。 */
+uint8_t CTRL_IsLedAuto(void);
+
 /* 下面这些是“动作”，按键和串口共用 */
 void CTRL_LED_On(void);          /* 三灯全亮（白），并退出自动闪烁 */
 void CTRL_LED_Off(void);         /* 三灯全灭，并退出自动闪烁 */

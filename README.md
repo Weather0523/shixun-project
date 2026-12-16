@@ -1,7 +1,41 @@
-# STM32F103 指南者：SysTick 定时闪烁 + 串口命令 + DHT11 温湿度上报
+# STM32F103 指南者：FreeRTOS 多任务 + 串口命令 + DHT11 温湿度上报
 
 基于野火 F103 指南者开发板（STM32F103VET6）+ STM32F10x 标准外设库 V3.5.0，
-Keil5 / ARMCC V5（AC5）。**用 SysTick（Cortex-M3 内核定时器）做 1ms 心跳；不使用片上外设定时器 TIM1~TIM8。**
+Keil5 / ARMCC V5（AC5）。**默认启用 FreeRTOS 多任务调度；不使用片上外设定时器 TIM1~TIM8。**
+
+## ★★★ 本次重点：FreeRTOS 多任务管理（老师新要求）
+
+原来所有功能挤在一个 `while(1)` 里靠状态机轮流执行（见下方"裸机模式"章节，代码仍保留可切换）。
+现在改成 **5 个独立任务**，由 FreeRTOS 内核按优先级调度：
+
+| 任务 | 优先级 | 周期 | 干什么 |
+|---|---|---|---|
+| `Task_CTRL` | 4（最高） | 队列阻塞等待 | 从命令队列取命令，统一执行 LED/蜂鸣器动作 |
+| `Task_UART` | 3 | 5ms 轮询 | 收串口字符→回显→发进命令队列 |
+| `Task_KEY` | 3 | 10ms 轮询 | 扫 K1/K2→发命令进队列 |
+| `Task_LED` | 2 | 500ms | 自动红→绿→蓝换色（手动接管后停止） |
+| `Task_DHT11` | 2 | 2000ms | 读 PE6 温湿度→主动发串口 |
+
+**关键机制**（面试常问，代码里都有注释）：
+- **队列**：串口和按键都把命令发给同一个 `g_cmdQueue`，由控制任务串行执行——避免两个任务同时写硬件。
+- **互斥量**：`g_uartMutex` 保护串口发送，防止 DHT11 上报和命令回显的字符交叉。
+- **vTaskDelay 代替状态机**：裸机靠 `SysTick_GetTick()` 判断"时间到了没"，RTOS 里任务直接"睡 500ms"，期间 CPU 去跑别的任务。
+- **SysTick 归属**：FreeRTOS 接管 SysTick（链接报告确认 `SysTick_Handler` 来自 `port.o`），
+  `bsp_systick.c` 里的同名函数用 `APP_USE_FREERTOS` 条件编译屏蔽，`SysTick_GetTick()` 改读内核 tick。
+
+### 模式切换（app_mode.h 一个宏）
+
+打开 `User/App/app_mode.h`，改 `APP_MODE`：
+
+```c
+#define APP_MODE_FREERTOS    2U    /* 本次新要求：FreeRTOS 多任务（默认） */
+#define APP_MODE_INTERRUPT   1U    /* 老版本：按键中断 + 裸机状态机 */
+#define APP_MODE_POLLING     0U    /* 老版本：按键轮询 + 裸机状态机 */
+#define APP_MODE            APP_MODE_FREERTOS   /* ← 改这里 */
+```
+
+三种模式互斥，编译期二选一（此处是三选一），不会出现重复定义。切回裸机模式时，
+FreeRTOS 源码仍在工程里但不产生冲突（`app_freertos.c` 不被 main 调用）。
 
 ## 功能
 
@@ -253,9 +287,15 @@ uint8_t LED_Toggle(void)
 输出在 `Output\Hex_ZH.hex`（该目录不入库，编译时自动创建）。
 
 本次已在 Keil 5.36 / ARMCC V5.06 下编译通过：**0 Error, 0 Warning**。
-默认中断模式：Code 3892 / RO 416 / RW 60 / ZI 1028；切到循环模式：Code 2592 / RO 416 / RW 56 / ZI 1024
-（中断版比上次多了约 750 字节，是新增的 DHT11 单总线驱动；循环模式数据为加 DHT11 前的实测值）。
-目标器件 STM32F103ZE（同系列 HD 启动文件）。两种模式都已实际编译验证为 0 Error 0 Warning。
+
+| 模式 | Code | RO | RW | ZI |
+|---|---|---|---|---|
+| **FreeRTOS（默认）** | 10552 | 416 | 172 | 11444 |
+| 中断（裸机，对照） | 3892 | 416 | 60 | 1028 |
+| 循环（裸机，对照） | 2592 | 416 | 56 | 1024 |
+
+FreeRTOS 版 Code 增加约 6660 字节（内核调度 + 队列 + 互斥量），ZI 增加约 1 万字节（内核堆 10KB + 5 个任务栈）。
+目标器件 STM32F103ZE（同系列 HD 启动文件）。三种模式均实际编译验证为 0 Error 0 Warning。
 
 **不想装 Keil 也可以**：仓库里的 `Firmware/Hex_ZH.hex` 就是这次编译的产物，
 直接烧录即可，见下一节。
@@ -293,9 +333,13 @@ git show 7a5c9e6^:Libraries/FWlib/src/stm32f10x_usart.c > Libraries/FWlib/src/st
 然后在 Keil 里右键 `FWLB` 分组 → Add Existing Files 加进去即可。`.h` 已经在，
 不需要改 IncludePath。
 
-工程里的头文件搜索路径只保留 10 个真实存在的目录
-（`CMSIS`、`FWlib/inc`、`User`、`User/Led`、`User/SysTick`、`User/Key`、`User/beep`、`User/App`、`User/USART`、**`User/DHT11`**），
+工程里的头文件搜索路径只保留 13 个真实存在的目录
+（`CMSIS`、`FWlib/inc`、`User`、`User/Led`、`User/SysTick`、`User/Key`、`User/beep`、`User/App`、`User/USART`、`User/DHT11`、
+**`User/FreeRTOS`**、**`FreeRTOS/Source/include`**、**`FreeRTOS/Source/portable/RVDS/ARM_CM3`**），
 模板遗留的 `User/usart`（小写，空）、`User/ds18b20`、`User/lcd` 三个空路径已删除。
+
+FreeRTOS 源码放在工程根目录 `FreeRTOS/`（官方 V10.5.1 内核，只保留 STM32F103 需要的部分：
+6 个核心 `.c`、`include/`、RVDS/ARM_CM3 移植层、heap_4 内存管理），未使用标准库的 TIM1~TIM8。
 
 ## 五、烧录（串口 ISP，FlyMcu）
 

@@ -16,13 +16,19 @@
  *   编译器在编译时就只把选中的那份代码编进去，另一份直接丢掉。
  * ==========================================================================*/
 
-/* 两个模式的名字，本质是 1 和 0 两个数字，起个名字好记 */
+/* 三个模式的名字，本质是数字，起个名字好记 */
+#define APP_MODE_FREERTOS    2U    /* ★ 本次新要求：FreeRTOS 多任务管理 */
 #define APP_MODE_INTERRUPT   1U    /* 中断模式：按键按下触发外部中断 */
 #define APP_MODE_POLLING     0U    /* 循环模式：while(1) 里反复查按键 */
 
-/* ★★★ 总开关：默认启用中断（本次作业要求）★★★
- * 对比时改成 APP_MODE_POLLING 即可切回循环版 */
-#define APP_MODE            APP_MODE_INTERRUPT
+/* ★★★ 总开关：默认启用 FreeRTOS（老师新要求）★★★
+ * 想对比老版本：改成 APP_MODE_INTERRUPT（按键中断 + 裸机状态机）
+ *              或 APP_MODE_POLLING（按键轮询 + 裸机状态机）
+ * 三个模式互斥：编译器在编译时就只保留选中的那份，不会同时生效。 */
+#define APP_MODE            APP_MODE_FREERTOS
+
+/* FreeRTOS 模式判定宏，bsp_systick.c 用它决定要不要让出 SysTick_Handler */
+#define APP_USE_FREERTOS    (APP_MODE == APP_MODE_FREERTOS)
 
 /* ── 对外函数声明 ─────────────────────────────────────────────────────────
  * main.c 只认这两个函数，不关心你当前选的是哪种模式。

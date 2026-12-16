@@ -33,6 +33,7 @@
 #include "bsp_dht11.h"    /* DHT11：PE6 单总线温湿度传感器                */
 #include "app_mode.h"     /* 模式总开关 + APP_Key_Init / APP_MainLoop     */
 #include "app_control.h"  /* 业务逻辑：LED 自动闪烁 + 串口命令 + 按键动作 */
+#include "app_freertos.h" /* FreeRTOS 模式总入口：APP_FreeRTOS_Start       */
 
 /**
   * @brief  主函数，程序从这里开始执行
@@ -50,18 +51,25 @@ int main(void)
     DHT11_GPIO_Config();  /* PE6 开漏输出 + 启动 DWT 微秒计数器 */
 
     /* ── 第一步（续）：启动 SysTick 1ms 定时器心跳 ──────────────────────
-     * 有了这个心跳，CTRL_Init() 才能用它计时，实现 500ms 自动换色。
-     * 必须在用到毫秒计时的模块之前初始化。 */
+     * 裸机模式：配置 SysTick 做 1ms 心跳，CTRL_Init() 靠它计时。
+     * FreeRTOS 模式：这里不配置——SysTick 由内核在启动调度器时接管，
+     *                重复配置会打乱 RTOS 的节拍。函数内部已用宏处理。 */
     SysTick_Init();
-
-    /* 上电初始状态：交给控制层设置——红灯亮并开始自动红绿蓝轮换、蜂鸣器静音。
-     * 想恢复这个初始状态，随时按 RESET 即可。 */
-    CTRL_Init();
 
     /* ── 第二步：按选中的模式做进一步初始化 ────────────────────────────
      * 循环模式：这里只是重复确认按键为输入（无额外动作）
-     * 中断模式：这里配置 EXTI + NVIC，把按键接到中断控制器上 */
+     * 中断模式：这里配置 EXTI + NVIC，把按键接到中断控制器上
+     * FreeRTOS 模式：按键由 Task_KEY 任务轮询扫描，EXTI 中断不用，
+     *                所以 APP_Key_Init() 在 FreeRTOS 下不调用。 */
+#if (APP_USE_FREERTOS != 0)
+    /* FreeRTOS 模式：状态初始化（红灯亮、蜂鸣器静音、开自动闪烁标志）
+     * 放到 APP_FreeRTOS_Start() 里做，和任务创建挨在一起更集中。 */
+#else
+    /* 裸机模式：上电初始状态——红灯亮并开始自动红绿蓝轮换、蜂鸣器静音。
+     * 想恢复这个初始状态，随时按 RESET 即可。 */
+    CTRL_Init();
     APP_Key_Init();
+#endif
 
     /* ── 第三步：初始化串口，并主动发一段文字给电脑 ─────────────────────
      * 每次按 RESET 键，程序都从 main 开头重新跑一遍，所以这句话会再发一次。
@@ -73,9 +81,15 @@ int main(void)
      * 循环模式：函数内部是 while(1)，不停扫按键，永不返回
      * 中断模式：函数内部是 while(1) 空转，按键由中断服务函数处理，永不返回
      * 两种模式的主循环里都加了串口轮询回显，所以回显不受模式影响。 */
+#if (APP_USE_FREERTOS != 0)
+    /* FreeRTOS 模式：创建 5 个任务并启动调度器，之后永不返回。 */
+    APP_FreeRTOS_Start();
+#else
+    /* 裸机模式：进入中断版或循环版的主循环，永不返回。 */
     APP_MainLoop();
+#endif
 
     /* 注意：这里故意不写 return 0。
-       APP_MainLoop() 里是死循环，永远回不到这里；
+       上面两个函数内部都是死循环，永远回不到这里；
        真写了 return，ARMCC 会报 #111-D: statement is unreachable 警告。 */
 }
