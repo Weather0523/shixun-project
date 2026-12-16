@@ -1,4 +1,4 @@
-# STM32F103 指南者：SysTick 定时闪烁 + 串口命令控制
+# STM32F103 指南者：SysTick 定时闪烁 + 串口命令 + DHT11 温湿度上报
 
 基于野火 F103 指南者开发板（STM32F103VET6）+ STM32F10x 标准外设库 V3.5.0，
 Keil5 / ARMCC V5（AC5）。**用 SysTick（Cortex-M3 内核定时器）做 1ms 心跳；不使用片上外设定时器 TIM1~TIM8。**
@@ -14,10 +14,48 @@ Keil5 / ARMCC V5（AC5）。**用 SysTick（Cortex-M3 内核定时器）做 1ms 
 | **K1（PA0）** | 灯的亮/灭翻转，等效于交替发 `1`、`2` |
 | **K2（PC13）** | 蜂鸣器响/停翻转，等效于交替发 `3`、`4` |
 | **RESET** | 恢复到上电默认状态（重新自动红绿蓝闪烁） |
+| **DHT11（PE6）** | 上电 2 秒后，每 2 秒主动向串口发一行温湿度：`HUM:52%RH TEMP:24C` |
 
-串口命令和按键互相独立、互不干扰：蜂鸣器响着的时候灯照样自动闪，键盘控灯不影响蜂鸣器。
+串口命令和按键互相独立、互不干扰：蜂鸣器响着的时候灯照样自动闪，键盘控灯不影响蜂鸣器；
+DHT11 上报也在后台按 2 秒节奏进行，和上面的功能互不冲突。
 
-## ★ 本次重点：SysTick 定时器 + 串口命令（新增）
+## ★ 本次重点：DHT11 温湿度实时上报（新增）
+
+DHT11 温湿度传感器接在 **PE6**（单总线），电脑**不用发任何命令**，只要开着串口助手（115200 8N1），
+上电约 2 秒后就会每 2 秒收到一行：
+
+```
+HUM:52%RH TEMP:24C
+HUM:53%RH TEMP:24C
+...
+```
+
+### 硬件接法（★ 接错会烧 IO）
+
+| DHT11 引脚 | 接到 | 说明 |
+|---|---|---|
+| VCC | **3.3V** | ★ 绝不能接 5V：PE6 不是 5V 容忍脚，5V 上拉会损坏 IO |
+| GND | GND | |
+| OUT / SDA | **PE6** | 单总线，一根线双向通信 |
+| 上拉电阻 4.7kΩ | SDA 与 3.3V 之间 | 成品 DHT11 模块一般已焊好；裸传感器必须自己外接，否则总线闲时不是高电平，读不到数据 |
+
+### 为什么用 DWT 而不是 Delay_us
+
+DHT11 靠高电平持续时间长短区分 0 和 1（24µs=0，71µs=1），判定阈值约 50µs，
+`bsp_delay.c` 的空循环 `Delay_us()` 精度不够。本模块用 Cortex-M3 内核的 **DWT 周期计数器**
+（72MHz 下 1µs=72 个计数）精确计时。DWT 是内核调试组件，**不是 TIM1~TIM8，也不占 SysTick**，
+所以 500ms 心跳完全不受影响。
+
+### 单总线读取流程（对照奥松 2022-12 说明书）
+
+1. 主机把 PE6 拉低 **20ms**（要求 18~30ms）发起始信号；
+2. 主机撒手切输入，传感器回 **83µs 低 + 87µs 高** 作为应答；
+3. 传感器发 40bit（5 字节）：湿度整数、湿度小数、温度整数、温度小数/符号、校验和；
+4. 每 bit 先低 54µs，再看高电平宽度：>50µs 判 1，否则判 0；
+5. 校验和 = 前四字节之和（低 8 位），不符就丢弃这一帧；
+6. 两次读取至少隔 2 秒——这是传感器硬性要求，也是上报周期定为 2 秒的原因。
+
+## ★ SysTick 定时器 + 串口命令
 
 接上 USB 线，电脑打开串口助手（如 FlyMcu 自带的串口调试），设成 **COM 口 + 115200 + 8N1**：
 
@@ -71,7 +109,7 @@ Keil5 / ARMCC V5（AC5）。**用 SysTick（Cortex-M3 内核定时器）做 1ms 
 
 | 目录/文件 | 说明 |
 |---|---|
-| `User/` | 应用代码：main + key / beep / led / delay / **systick** / **usart** 六个驱动 + **App 模式选择/中断/循环/控制层四个文件**，另含标准库配置 `stm32f10x_conf.h` 与中断模板 `stm32f10x_it.c/.h` |
+| `User/` | 应用代码：main + key / beep / led / delay / **systick** / **usart** / **dht11** 七个驱动 + **App 模式选择/中断/循环/控制层四个文件**，另含标准库配置 `stm32f10x_conf.h` 与中断模板 `stm32f10x_it.c/.h` |
 | `Libraries/` | CMSIS 内核/启动文件 + 标准外设库 V3.5.0，**只保留本工程实际编译的 8 个 `.c`/`.s`（含 `stm32f10x_exti.c` 和新增 `stm32f10x_usart.c`）及全部头文件**（34 个文件） |
 | `Project/RVMDK（uv4）/` | Keil5 工程文件 + 调试配置（路径全为相对路径，clone 后可直接打开） |
 | `Firmware/Hex_ZH.hex` | **已编译好的固件（中断版）**，可直接用 FlyMcu 烧录，不必先装 Keil |
@@ -88,6 +126,7 @@ Keil5 / ARMCC V5（AC5）。**用 SysTick（Cortex-M3 内核定时器）做 1ms 
 | 蜂鸣器 BEEP1 | **PA8** | PA8 —R19(1K)— Q4(S8050, NPN) 基极，R12(10K) 基极下拉；Q4 发射极→GND，集电极→BEEP1 负极；BEEP1 正极→3V3，D6(IN4148) 续流 | **高电平响** |
 | 串口 USART1-TX | **PA9** | PA9 复用推挽输出，经板载 CH340 转 USB 接电脑 | TTL 电平 |
 | 串口 USART1-RX | **PA10** | PA10 浮空输入，接 CH340 输出 | TTL 电平 |
+| DHT11 数据 OUT/SDA | **PE6** | 开漏输出 + 输入切换（单总线），4.7kΩ 上拉到 3.3V；VCC 限 3.3V | 单总线数字 |
 | RGB LED D3（红） | **PB5** | 阳极共接 3V3，阴极经 R26 到 PB5 | **低电平亮** |
 | RGB LED D3（绿） | **PB0** | 阳极共接 3V3，阴极经 R24 到 PB0 | **低电平亮** |
 | RGB LED D3（蓝） | **PB1** | 阳极共接 3V3，阴极经 R44 到 PB1 | **低电平亮** |
@@ -98,6 +137,8 @@ Keil5 / ARMCC V5（AC5）。**用 SysTick（Cortex-M3 内核定时器）做 1ms 
 2. **蜂鸣器高电平响**：PA8 高 → Q4 导通 → 有源蜂鸣器响。BEEP1 是两脚元件直接焊在板上，中间**没有**跳帽或插座。
 3. **LED 低电平亮**：与蜂鸣器正好相反，这是最容易写反的一处。
    三色 LED 全部点亮混成偏白，本工程默认三色一起控制。
+4. **DHT11 只能 3.3V 供电**：PE6 非 5V 容忍，数据线上拉也必须到 3.3V 而不是 5V；
+   裸传感器要外接 4.7kΩ 上拉电阻，成品模块一般自带。
 
 ## 二、代码结构
 
@@ -114,7 +155,8 @@ User/
 ├── beep/bsp_beep.c/.h     蜂鸣器：PA8 高/低 + BEEP_Toggle()
 ├── Led/bsp_led.c/.h       LED：PB5/PB0/PB1 低电平点亮 + LED_On/Off/Toggle
 ├── USART/bsp_usart.c/.h   串口：USART1 初始化 + 发字符串 + 轮询收一字节
-├── SysTick/bsp_systick.c/.h ★本次新增：SysTick 1ms 中断心跳 + SysTick_Handler
+├── DHT11/bsp_dht11.c/.h  ★本次新增：PE6 单总线读温湿度 + DWT 微秒计时 + 校验
+├── SysTick/bsp_systick.c/.h ★新增：SysTick 1ms 中断心跳 + SysTick_Handler
 ├── SysTick/bsp_delay.c/.h Delay_ms 改为读 bsp_systick 的全局毫秒计数（不再独占 SysTick）
 ├── stm32f10x_conf.h       标准库裁剪配置：决定 #include 哪些外设头文件
 └── stm32f10x_it.c/.h      中断模板（未加入工程；SysTick 中断函数实际在 bsp_systick.c）
@@ -128,7 +170,7 @@ User/
 
 ## 二·补 代码注释与阅读顺序（给初学者）
 
-`User/` 下 9 个源文件（5 个模块）都写了面向初学者的注释，不只是"这一行干什么"，还解释**为什么这么写**。
+`User/` 下 10 个源文件（6 个模块）都写了面向初学者的注释，不只是"这一行干什么"，还解释**为什么这么写**。
 注释分四类，读的时候按需取用：
 
 | 位置 | 内容 |
@@ -149,6 +191,7 @@ User/
 7. `bsp_usart.c` —— 串口 TX/RX 引脚、8N1、轮询收一字节
 8. `bsp_key.h`、`bsp_beep.h`、`bsp_led.h` —— 看引脚宏，理解"高电平有效/低电平点亮"这组相反极性
 9. `bsp_delay.c` —— 为什么改成读全局毫秒计数（避免和 1ms 心跳抢 SysTick）
+10. `DHT11/bsp_dht11.c` —— **本次新增**：单总线发命令→切输入→读 40bit→校验；为什么用 DWT 而不用 Delay_us
 
 **几个初学者最常卡住的概念，代码里都有就地解释**：
 
@@ -167,6 +210,9 @@ User/
 - **蜂鸣器仍不需要定时器**：板载是**有源蜂鸣器**（内部带振荡电路，加电压就响），
   给高电平就一直响、给低就停，不需要 PWM。串口 '3'/'4' 和 K2 只是开/关它。
 - **LED 静态亮灭也不需要定时器**：推挽输出高/低即可；只有"500ms 自动换色"需要计时。
+- **DHT11 的微秒计时用 DWT**：Cortex-M3 内核的周期计数器（72MHz 下 1µs=72 计数），
+  精度足够区分 24µs/71µs 的数据位；它是内核组件，不是 TIM1~TIM8，也不占 SysTick。
+  读取本身靠 20ms 起始信号（用 `Delay_ms`）和 DWT 等待应答，不需要任何片上外设定时器。
 - **按键消抖不占 sysTick 心跳**：
   - 中断模式（默认）：`app_interrupt.c` 的 `APP_SoftwareDelayMs()` 纯软件空循环。
   - 循环模式：`KEY_Scan()` 用 `Delay_ms(20)`，而 `Delay_ms()` 已改为读 SysTick 全局计数
@@ -207,8 +253,8 @@ uint8_t LED_Toggle(void)
 输出在 `Output\Hex_ZH.hex`（该目录不入库，编译时自动创建）。
 
 本次已在 Keil 5.36 / ARMCC V5.06 下编译通过：**0 Error, 0 Warning**。
-默认中断模式：Code 3140 / RO 416 / RW 56 / ZI 1024；切到循环模式：Code 2592 / RO 416 / RW 56 / ZI 1024
-（循环版小一些，因为它不带 EXTI/NVIC 初始化代码；两版都含 SysTick、控制层和串口代码）。
+默认中断模式：Code 3892 / RO 416 / RW 60 / ZI 1028；切到循环模式：Code 2592 / RO 416 / RW 56 / ZI 1024
+（中断版比上次多了约 750 字节，是新增的 DHT11 单总线驱动；循环模式数据为加 DHT11 前的实测值）。
 目标器件 STM32F103ZE（同系列 HD 启动文件）。两种模式都已实际编译验证为 0 Error 0 Warning。
 
 **不想装 Keil 也可以**：仓库里的 `Firmware/Hex_ZH.hex` 就是这次编译的产物，
@@ -247,8 +293,8 @@ git show 7a5c9e6^:Libraries/FWlib/src/stm32f10x_usart.c > Libraries/FWlib/src/st
 然后在 Keil 里右键 `FWLB` 分组 → Add Existing Files 加进去即可。`.h` 已经在，
 不需要改 IncludePath。
 
-工程里的头文件搜索路径只保留 9 个真实存在的目录
-（`CMSIS`、`FWlib/inc`、`User`、`User/Led`、`User/SysTick`、`User/Key`、`User/beep`、`User/App`、**`User/USART`**），
+工程里的头文件搜索路径只保留 10 个真实存在的目录
+（`CMSIS`、`FWlib/inc`、`User`、`User/Led`、`User/SysTick`、`User/Key`、`User/beep`、`User/App`、`User/USART`、**`User/DHT11`**），
 模板遗留的 `User/usart`（小写，空）、`User/ds18b20`、`User/lcd` 三个空路径已删除。
 
 ## 五、烧录（串口 ISP，FlyMcu）
@@ -271,6 +317,8 @@ git show 7a5c9e6^:Libraries/FWlib/src/stm32f10x_usart.c > Libraries/FWlib/src/st
 - **串口发 `0`**：灯灭 + 蜂鸣器停 + 自动闪烁停止（全停）。
 - **按 K1**：灯亮/灭翻转（自动闪烁时按下会先灭灯并退出自动模式）。
 - **按 K2**：蜂鸣器响/停翻转。
+- **DHT11**：上电 2 秒后，串口每 2 秒自动收到一行温湿度（`HUM:xx%RH TEMP:xxC`），无需发命令；
+  没接传感器或接线错则不会收到这一行（读失败自动跳过，不刷错误）。
 - 想恢复自动红绿蓝闪烁：按 **RESET**。
 - 两种模式对外现象完全一致（包括串口命令和自动闪烁），区别只在"怎么发现按键被按下"——这正是对比的目的。
 

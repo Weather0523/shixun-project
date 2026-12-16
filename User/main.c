@@ -30,6 +30,7 @@
 #include "bsp_led.h"      /* LED：LED_GPIO_Config / LED_AllOff           */
 #include "bsp_usart.h"    /* 串口：USART1_Config / USART1_SendString     */
 #include "bsp_systick.h"  /* SysTick：SysTick_Init，1ms 定时器心跳       */
+#include "bsp_dht11.h"    /* DHT11：PE6 单总线温湿度传感器                */
 #include "app_mode.h"     /* 模式总开关 + APP_Key_Init / APP_MainLoop     */
 #include "app_control.h"  /* 业务逻辑：LED 自动闪烁 + 串口命令 + 按键动作 */
 
@@ -46,6 +47,7 @@ int main(void)
     BEEP_GPIO_Config();
     LED_GPIO_Config();
     KEY_GPIO_Config();
+    DHT11_GPIO_Config();  /* PE6 开漏输出 + 启动 DWT 微秒计数器 */
 
     /* ── 第一步（续）：启动 SysTick 1ms 定时器心跳 ──────────────────────
      * 有了这个心跳，CTRL_Init() 才能用它计时，实现 500ms 自动换色。

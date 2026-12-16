@@ -3,6 +3,7 @@
 #include "bsp_beep.h"
 #include "bsp_usart.h"
 #include "bsp_systick.h"
+#include "bsp_dht11.h"
 
 /* ============================================================================
  * 文件：app_control.c
@@ -27,6 +28,12 @@
  *   不靠 Delay_ms() 死等，而是读 SysTick 的全局毫秒计数：
  *   记下“上次换色的时刻”，当前时刻 - 上次时刻 >= 500 就换下一种颜色。
  *   等待的这 500ms 里 CPU 一直在主循环转，还能同时收串口、扫按键。
+ *
+ * ── DHT11 温湿度实时上报（本次新增）─────────────────────────────────────
+ *   每 2 秒读一次 PE6 上的 DHT11，成功后主动通过串口发一行文本给电脑：
+ *       HUM:52%RH TEMP:24C
+ *   2 秒是传感器说明书的硬性下限，读太快会失败。
+ *   电脑端的串口助手无需发任何命令，开着就能不断收到数据。
  * ==========================================================================*/
 
 /* 每种颜色亮多久 */
@@ -44,6 +51,10 @@ static uint8_t  s_ledAuto      = 1U;   /* 1=自动闪烁模式；0=手动/停止
 static uint8_t  s_colorIndex   = COLOR_RED;
 static uint32_t s_lastBlinkMs  = 0U;   /* 上次换色的时刻（毫秒） */
 static uint8_t  s_cmdEchoOn    = 1U;   /* 收到命令是否回显，1=回显 */
+
+/* DHT11 上次上报的时刻。初值给一个很大的"过去值"，让上电后第一次尽量早读；
+ * 但 DHT11 说明书要求上电后先等 2 秒稳定，所以 CTRL_Init() 里会重设为当前时刻。 */
+static uint32_t s_lastDhtMs    = 0U;
 
 /**
   * @brief  自动闪烁时，点亮指定序号的颜色（先全灭，再只亮这一个）
@@ -80,6 +91,10 @@ void CTRL_Init(void)
 
     LED_ShowColor(s_colorIndex);         /* 一上电先亮红 */
     BEEP_OFF();
+
+    /* DHT11 上电后内部要 2 秒完成初始化，这期间读会失败。
+     * 把"上次读取时刻"设为现在，2 秒后才会第一次读，正好满足要求。 */
+    s_lastDhtMs = SysTick_GetTick();
 }
 
 /**
@@ -120,6 +135,48 @@ static void CTRL_LedBlinkTask(void)
 
         LED_ShowColor(s_colorIndex);
     }
+}
+
+/**
+  * @brief  DHT11 温湿度上报任务（每 2 秒一次）
+  * @note   放在主循环里反复调用。只有到了 2 秒才真正读传感器。
+  *         ★ 读 DHT11 要阻塞约 20ms（起始信号拉低 20ms），
+  *           这期间主循环暂停，所以串口命令最多晚 20ms 响应，人感觉不到。
+  *           电脑端不用发任何命令，开着串口助手就会自动收到温湿度。
+  */
+static void CTRL_Dht11ReportTask(void)
+{
+    uint8_t hum;
+    uint8_t temp;
+    char    msg[24];             /* 20 个字符 + '\0'，留 4 字节余量 */
+
+    /* 没到 2 秒就直接返回，不做任何事 */
+    if ((SysTick_GetTick() - s_lastDhtMs) < DHT11_REPORT_PERIOD_MS)
+    {
+        return;
+    }
+    s_lastDhtMs = SysTick_GetTick();   /* 记下这次读取的时刻，作为下次的基准 */
+
+    /* 失败就悄悄跳过（比如没接传感器）；成功才发，避免每 2 秒刷一行错误刷屏 */
+    if (DHT11_Read(&hum, &temp) == 0U)
+    {
+        return;
+    }
+
+    /* 手工拼字符串，不用 sprintf：Keil 里 sprintf 会拉进一大段格式化库，
+     * 对这种固定格式的大脑壳杀鸡用牛刀。湿度/温度都在 0~99，两位足够。
+     * 拼出来形如：HUM:52%RH TEMP:24C\r\n */
+    msg[0]  = 'H';  msg[1]  = 'U';  msg[2]  = 'M';  msg[3]  = ':';
+    msg[4]  = (char)('0' + (hum / 10U));    /* 湿度十位 */
+    msg[5]  = (char)('0' + (hum % 10U));    /* 湿度个位 */
+    msg[6]  = '%';  msg[7]  = 'R';  msg[8]  = 'H';  msg[9]  = ' ';
+    msg[10] = 'T';  msg[11] = 'E';  msg[12] = 'M';  msg[13] = 'P';  msg[14] = ':';
+    msg[15] = (char)('0' + (temp / 10U));   /* 温度十位 */
+    msg[16] = (char)('0' + (temp % 10U));   /* 温度个位 */
+    msg[17] = 'C';  msg[18] = '\r'; msg[19] = '\n';
+    msg[20] = '\0';                          /* 字符串结尾，SendString 见到它才停 */
+
+    USART1_SendString(msg);
 }
 
 /**
@@ -216,4 +273,7 @@ void CTRL_Task(void)
         }
         CTRL_ExecuteCmd(ch);       /* 解析并执行 0~4 命令 */
     }
+
+    /* ③ DHT11：到 2 秒就读一次温湿度，主动发一行给电脑 */
+    CTRL_Dht11ReportTask();
 }
