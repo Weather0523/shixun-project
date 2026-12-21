@@ -33,9 +33,10 @@
 /* 原始坐标范围：XPT2046 是 12 位 ADC，输出 0~4095 */
 #define TOUCH_RAW_MAX     ( 4095U )
 
-/* 屏幕像素尺寸（和 LCD 一致，用于把原始坐标映射成屏幕坐标）*/
-#define TOUCH_SCREEN_W    ( 240U )
-#define TOUCH_SCREEN_H    ( 320U )
+/* 屏幕像素尺寸（和 LCD 一致，用于把原始坐标映射成屏幕坐标）
+ * ★ 2026-12-21 17:55 改为横屏 320×240（和 LCD_WIDTH/LCD_HEIGHT 保持一致）*/
+#define TOUCH_SCREEN_W    ( 320U )
+#define TOUCH_SCREEN_H    ( 240U )
 
 /**
   * @brief 初始化触摸引脚（时钟/数据/片选推挽输出，IRQ 上拉输入）

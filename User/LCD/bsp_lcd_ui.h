@@ -33,12 +33,19 @@
   * @note  只在 LCD_Init() 之后调用一次，之后不要重复画（费时间）。 */
 void LCD_UI_Init(void);
 
-/** @brief 刷新湿度/温度的大数字（只擦掉数字那一小块，不重画整屏）
-  * @param hum  湿度整数值，例如 52
-  * @param temp 温度整数值，例如 24
+/** @brief 刷新湿度/温度/步数的大数字（只擦掉数字那一小块，不重画整屏）
+  * @param hum   湿度整数值，例如 52
+  * @param temp  温度整数值，例如 24
   * @param valid 0=数据还没读到（显示 "--"），非0=正常显示数字
+  * @param steps 累计步数（0~65535），显示 4 位高位补 0
+  * @param mpuOk 0=GY-521 没初始化成功（步数显示 "--"），非0=正常显示
+  * @param diag  未连上时的诊断码（MPU_DIAG_xxx）：显示 NO ACK / ID:xx / WR ERR
+  * @param who   未连上时读到的 WHO_AM_I 原始值（diagnose 用）
+  * @param idle  初始化前总线空闲电平：bit1=SCL bit0=SDA（1=高），显示为 L:xy
   */
-void LCD_UI_Update(uint8_t hum, uint8_t temp, uint8_t valid);
+void LCD_UI_Update(uint8_t hum, uint8_t temp, uint8_t valid,
+                   uint16_t steps, uint8_t mpuOk, uint8_t diag, uint8_t who,
+                   uint8_t idle);
 
 /** @brief 刷新底部触摸诊断信息：屏坐标 + PENIRQ 电平 + 原始 ADC 值
   * @param x 映射后的屏幕坐标 X

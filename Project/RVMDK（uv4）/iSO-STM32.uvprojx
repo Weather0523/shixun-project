@@ -339,7 +339,7 @@
               <MiscControls></MiscControls>
               <Define>STM32F10X_HD, USE_STDPERIPH_DRIVER</Define>
               <Undefine></Undefine>
-              <IncludePath>..\..\Libraries\CMSIS;..\..\Libraries\FWlib\inc;..\..\User;..\..\User\Led;..\..\User\SysTick;..\..\User\Key;..\..\User\beep;..\..\User\App;..\..\User\USART;..\..\User\DHT11;..\..\User\LCD;..\..\User\Touch;..\..\User\FreeRTOS;..\..\FreeRTOS\Source\include;..\..\FreeRTOS\Source\portable\RVDS\ARM_CM3</IncludePath>
+              <IncludePath>..\..\Libraries\CMSIS;..\..\Libraries\FWlib\inc;..\..\User;..\..\User\Led;..\..\User\SysTick;..\..\User\Key;..\..\User\beep;..\..\User\App;..\..\User\USART;..\..\User\DHT11;..\..\User\LCD;..\..\User\Touch;..\..\User\MPU6050;..\..\User\FreeRTOS;..\..\FreeRTOS\Source\include;..\..\FreeRTOS\Source\portable\RVDS\ARM_CM3</IncludePath>
             </VariousControls>
           </Cads>
           <Aads>
@@ -637,6 +637,22 @@
               <FileName>bsp_touch.h</FileName>
               <FileType>5</FileType>
               <FilePath>..\..\User\Touch\bsp_touch.h</FilePath>
+            </File>
+          </Files>
+        </Group>
+
+        <Group>
+          <GroupName>BSP_MPU6050</GroupName>
+          <Files>
+            <File>
+              <FileName>bsp_mpu6050.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\User\MPU6050\bsp_mpu6050.c</FilePath>
+            </File>
+            <File>
+              <FileName>bsp_mpu6050.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\..\User\MPU6050\bsp_mpu6050.h</FilePath>
             </File>
           </Files>
         </Group>

@@ -42,9 +42,13 @@
 #define LCD_CMD_ADDR      ( * ( volatile uint16_t * ) LCD_BASE_ADDR )
 #define LCD_DATA_ADDR     ( * ( volatile uint16_t * ) ( LCD_BASE_ADDR + ( 1UL << 17 ) ) )
 
-/* ── 屏幕尺寸 ───────────────────────────────────────────────────────────── */
-#define LCD_WIDTH         ( 240U )
-#define LCD_HEIGHT        ( 320U )
+/* ── 屏幕尺寸 ────────────────────────────────────────────────────────────
+ * ★ 2026-12-21 17:55 改为横屏 320×240 与方向表一致：MADCTL 0x68 的 MV=1
+ *   会把行列交换，实际可寻址窗口是 320 列 × 240 行；原来按竖屏 240×320
+ *   画，y>239 的按键和状态栏全被裁掉（这就是"有显示但点按键没后续"）。
+ *   现在界面层也按 320×240 横屏排。 */
+#define LCD_WIDTH         ( 320U )
+#define LCD_HEIGHT        ( 240U )
 
 /* ── 常用颜色（RGB565 格式）─────────────────────────────────────────────
  *   16 位拆成 5-6-5：高 5 位红、中 6 位绿、低 5 位蓝。
@@ -82,9 +86,9 @@ typedef struct
     uint8_t mirrorY;
 } LCD_DirCfg_t;
 
-extern const LCD_DirCfg_t LCD_DirTable[];  /* 4 种方向配置，定义在 bsp_lcd.c */
-extern uint8_t LCD_DirIndex;               /* 当前方向序号 0~3 */
-#define LCD_DIR_COUNT  ( 4U )
+extern const LCD_DirCfg_t LCD_DirTable[];  /* 3 种横屏配置，定义在 bsp_lcd.c */
+extern uint8_t LCD_DirIndex;               /* 当前方向序号 0~2 */
+#define LCD_DIR_COUNT  ( 3U )
 
 /** @brief 切换屏幕方向：写 MADCTL + 整屏清黑。index 超范围自动取模。 */
 void LCD_SetDirection(uint8_t index);

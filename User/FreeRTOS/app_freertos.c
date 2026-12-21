@@ -43,6 +43,7 @@
 #include "bsp_lcd.h"      /* LCD 底层驱动：画点/填充/字符 */
 #include "bsp_lcd_ui.h"   /* LCD 界面层：仪表盘布局（标题/卡片/大数字）*/
 #include "bsp_touch.h"    /* 触摸屏：点屏幕显示坐标 */
+#include "bsp_mpu6050.h" /* GY-521(MPU6050)：三轴加速度 → 计步 */
 #include "app_control.h"
 
 /* ── 任务优先级 ───────────────────────────────────────────────────────────
@@ -54,6 +55,7 @@
 #define PRIO_DHT11      ( 2U )
 #define PRIO_LED        ( 2U )
 #define PRIO_LCD        ( 2U )   /* LCD 刷新：2 秒一次，低优先级即可 */
+#define PRIO_MPU        ( 2U )   /* GY-521 计步：20ms 读一次加速度 */
 
 /* ── 任务栈大小（单位：字，4 字节/字）───────────────────────────────────
  * DHT11 任务栈给大一点，因为它调用 DHT11_Read() 有较深的函数嵌套。 */
@@ -63,6 +65,7 @@
 #define STACK_DHT11     ( 192U )
 #define STACK_LED       ( 128U )
 #define STACK_LCD       ( 192U )   /* LCD 任务要放字符串缓冲区，栈给大些 */
+#define STACK_MPU       ( 128U )   /* GY-521 任务：软件 I2C + 计步，栈不用大 */
 
 /* ── 队列长度 ─────────────────────────────────────────────────────────────
  * 命令队列最多缓存 8 个字节。串口一口气发多个字符时不会丢。 */
@@ -91,6 +94,13 @@ static uint8_t s_dataValid = 0U; /* 1 = 至少成功读过一次，数据有效 
 
 /* ── LED 自动闪烁的当前颜色（0=红 1=绿 2=蓝），只在 LED 任务里用 ──────── */
 static uint8_t s_colorIndex = 0U;
+
+/* ── 计步结果：MPU 任务写，LCD 任务读，用 volatile 防止编译器优化掉 ────── */
+static volatile uint16_t s_steps = 0U;   /* 累计步数 */
+static volatile uint8_t  s_mpuOk = 0U;   /* 1 = GY-521 初始化成功，0 = 没连上 */
+static volatile uint8_t  s_mpuDiag = 0U; /* 没连上时：失败在哪一步（MPU_DIAG_xxx）*/
+static volatile uint8_t  s_mpuWho = 0U;  /* 没连上时：WHO_AM_I 读到的原始值 */
+static volatile uint8_t  s_mpuIdle = 0U; /* 没连上时：总线空闲电平 bit1=SCL bit0=SDA */
 
 /* ── 屏幕方向切换标志：CTRL 任务收到 'd' 后置 1，LCD 任务看到就重画框架 ──
  *   volatile 防止编译器优化掉（两个任务都会读写它）。 */
@@ -208,6 +218,97 @@ static void Task_DHT11(void *argument)
 }
 
 /**
+  * @brief  【任务 7】GY-521 计步任务：每 20ms 读一次加速度并累计步数
+  * @note   ★ 为什么单独开一个任务，而不是塞进 DHT11 或 LCD 任务：
+  *         它是"50Hz 持续采样"型的活（读一次 I2C 约 1~2ms），塞进别的任务
+  *         会把那个任务的节奏拖慢。独立成任务 + 低优先级，RTOS 自动调度，
+  *         谁也不影响谁——这就是多任务分工的价值。
+  *         结果写进 s_steps/s_mpuOk，LCD 任务负责显示（各管一摊）。
+  */
+static void Task_MPU(void *argument)
+{
+    int16_t  ax;
+    int16_t  ay;
+    int16_t  az;
+    uint32_t nowMs;
+    uint16_t retryCnt = 0U;      /* 重试节拍计数 */
+    uint8_t  failCnt  = 0U;      /* 连续读失败计数 */
+
+    (void)argument;
+
+    /* 上电先等 100ms，让 GY-521 供电和内部寄存器稳定 */
+    vTaskDelay(pdMS_TO_TICKS(100U));
+
+    /* 初始化：读 WHO_AM_I 确认在线 → 唤醒 → 设采样率/量程。
+     * ★ 不再只试一次：失败后每 1 秒重试一次（上电慢/杜邦线接触不良很常见），
+     *   连上了就自动开始计步；同时把失败原因和读到的 ID 存下来给界面显示。 */
+    if (MPU6050_Init() == 0U)
+    {
+        s_mpuOk = 1U;
+    }
+    else
+    {
+        s_mpuOk = 0U;
+    }
+    s_mpuDiag = MPU6050_GetDiag();
+    s_mpuWho  = MPU6050_GetWhoAmI();
+    s_mpuIdle = MPU6050_GetIdleLevel();
+
+    for (;;)
+    {
+        if (s_mpuOk == 0U)
+        {
+            /* 没连上：每 50 × 20ms = 1 秒重试一次初始化 */
+            if (retryCnt == 0U)
+            {
+                if (MPU6050_Init() == 0U)
+                {
+                    s_mpuOk  = 1U;
+                    failCnt  = 0U;
+                }
+                s_mpuDiag = MPU6050_GetDiag();
+                s_mpuWho  = MPU6050_GetWhoAmI();
+                s_mpuIdle = MPU6050_GetIdleLevel();
+            }
+            retryCnt++;
+            if (retryCnt >= 50U)
+            {
+                retryCnt = 0U;
+            }
+        }
+        else
+        {
+            if (MPU6050_ReadAccel(&ax, &ay, &az) == 0U)
+            {
+                failCnt = 0U;
+
+                /* 当前毫秒时间传给计步算法，用来保证两步间隔 ≥250ms */
+                nowMs = (uint32_t)xTaskGetTickCount() * (uint32_t)portTICK_PERIOD_MS;
+
+                if (MPU6050_StepUpdate(ax, ay, az, nowMs) != 0U)
+                {
+                    s_steps = MPU6050_GetSteps();   /* 刚计了一步，更新共享变量 */
+                }
+            }
+            else
+            {
+                /* 连续 1 秒读不到（线松了/掉电）：回到"未连上"状态重新初始化 */
+                failCnt++;
+                if (failCnt >= 50U)
+                {
+                    failCnt  = 0U;
+                    s_mpuOk  = 0U;
+                    retryCnt = 0U;
+                }
+            }
+        }
+
+        /* 20ms 一次 = 50Hz 采样：迈步动作持续约 0.3~0.5 秒，50Hz 足够抓到尖峰 */
+        vTaskDelay(pdMS_TO_TICKS(20U));
+    }
+}
+
+/**
   * @brief  【任务 6】LCD 显示任务：把温湿度画到 3.2 寸屏上
   * @note   ★ 职责划分（读懂这个就懂了 RTOS 的好处）：
   *         DHT11 任务只管"读"，把结果放进 s_hum/s_temp；
@@ -269,7 +370,8 @@ static void Task_LCD(void *argument)
                 valid = s_dataValid;
                 (void)xSemaphoreGive(g_dataMutex);
             }
-            LCD_UI_Update(hum, temp, valid);
+            LCD_UI_Update(hum, temp, valid, (uint16_t)s_steps, (uint8_t)s_mpuOk,
+                          (uint8_t)s_mpuDiag, (uint8_t)s_mpuWho, (uint8_t)s_mpuIdle);
         }
 
         /* ② 触摸：20ms 轮询一次 */
@@ -434,6 +536,7 @@ void APP_FreeRTOS_Start(void)
     (void)xTaskCreate(Task_LED,   "LED",   STACK_LED,   NULL, PRIO_LED,   NULL);
     (void)xTaskCreate(Task_DHT11, "DHT11", STACK_DHT11, NULL, PRIO_DHT11, NULL);
     (void)xTaskCreate(Task_LCD,   "LCD",   STACK_LCD,   NULL, PRIO_LCD,   NULL);   /* 新增：LCD 显示 + 触摸 */
+    (void)xTaskCreate(Task_MPU,   "MPU",   STACK_MPU,   NULL, PRIO_MPU,   NULL);   /* 新增：GY-521 计步 */
 
     /* 第四步：启动调度器。此后永远不返回。 */
     vTaskStartScheduler();
