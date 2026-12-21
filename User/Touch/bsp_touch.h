@@ -11,11 +11,15 @@
  *   再在 Y 方向加电压，测出 Y 坐标。它内部就是个 12 位 ADC + SPI 接口。
  *
  * ── 接线（野火指南者原理图，触摸线和 LCD 共用排座）──────────────────────
- *   DCLK = PE0  → 时钟（主机给）
- *   DIN  = PE2  → 主机发命令给 XPT2046（MOSI）
- *   DOUT = PE4  → XPT2046 回传数据给主机（MISO）
- *   CS   = PD13 → 片选
- *   PENIRQ = PE3 → 触摸中断脚：没按=高，按下=低（本驱动用轮询读它）
+ *   DCLK   = PE0  → 时钟（主机给）
+ *   DIN    = PE2  → 主机发命令给 XPT2046（MOSI）
+ *   DOUT   = PE3  → XPT2046 回传数据给主机（MISO）★2026-12-21 修正：原来是 PE4
+ *   CS     = PD13 → 片选（低有效）
+ *   PENIRQ = PE4  → 触摸中断脚：没按=高，按下=低（本驱动用轮询读它）
+ *                   ★2026-12-21 修正：原来是 PE3
+ *   ★ 这两个脚之前写反了，导致"怎么摸都没反应"——读数据读到 IRQ 脚
+ *     （恒高→4095），读 IRQ 读到 DOUT 脚（浮空乱跳），两条判据全失效。
+ *     以野火官方 bsp_xpt2046_lcd.h 为准：MISO=PE3，PENIRQ=PE4。
  *   ★ 这些脚和 LCD 的 FSMC 数据线不冲突（LCD 用 PE7~15 / PD 其他脚）。
  *
  * ── 为什么用"软件模拟 SPI" ───────────────────────────────────────────────
@@ -44,6 +48,12 @@ void TOUCH_Init(void);
   */
 uint8_t TOUCH_IsPressed(void);
 
+/** @brief 诊断用：直接读 PENIRQ 电平（0=按下，1=松开） */
+uint8_t TOUCH_ReadIRQ(void);
+
+/** @brief 诊断用：读一次未变换的原始 ADC 值（不做 4 次平均） */
+void TOUCH_ReadRawOnce(uint16_t *x, uint16_t *y);
+
 /**
   * @brief 读取一次原始 X/Y 坐标（12 位 ADC 值，0~4095）
   * @param  x  : 存 X 原始值
@@ -62,6 +72,15 @@ void TOUCH_ReadRaw(uint16_t *x, uint16_t *y);
   */
 #define TOUCH_X_SCALE   ( (float)TOUCH_SCREEN_W / (float)TOUCH_RAW_MAX )
 #define TOUCH_Y_SCALE   ( (float)TOUCH_SCREEN_H / (float)TOUCH_RAW_MAX )
+
+/* ── 屏幕旋转配套开关 ─────────────────────────────────────────────────────
+ *   ★ 这几个宏已废弃！触摸坐标变换现在由 bsp_lcd.h 的 LCD_DirTable 统一管理，
+ *     串口发 'd' 切换方向时触摸自动跟着变。保留宏只为兼容旧代码引用。
+ *   真正的方向配置在 bsp_lcd.c 顶部的 LCD_DirTable[] 里改。 */
+#define TOUCH_SWAP_XY   ( 1U )
+#define TOUCH_MIRROR_X  ( 0U )
+#define TOUCH_MIRROR_Y  ( 1U )
+
 void TOUCH_ReadXY(uint16_t *x, uint16_t *y);
 
 #endif /* __BSP_TOUCH_H */

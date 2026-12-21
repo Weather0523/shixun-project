@@ -3,6 +3,21 @@
 #include "bsp_delay.h"     /* Delay_ms：复位和初始化时序要用 */
 #include <stddef.h>        /* NULL 定义（ARMCC 不会自动包含，必须显式引入）*/
 
+/* ── 方向表：显示方向(MADCTL) 和触摸坐标变换绑定在一起 ───────────────────
+ *   串口发 'd' 循环切换这 4 种，底部状态栏会显示当前序号 DIR:n。
+ *   顺序：0=竖屏 → 1=横屏0x28 → 2=横屏0x68(默认) → 3=横屏0xE8
+ *   ★ 横屏这几种，字正不正看 madctl，触摸准不准看 swapXY/mirrorX/mirrorY。
+ *     如果某个方向字正但触摸左右反，把那一项的 mirrorX 或 mirrorY 翻过来。 */
+const LCD_DirCfg_t LCD_DirTable[LCD_DIR_COUNT] =
+{
+    /* madctl  swapXY  mirrorX  mirrorY */
+    {  0x08U,   0U,     0U,      0U  },  /* 0: 竖屏 0° */
+    {  0x28U,   1U,     0U,      0U  },  /* 1: 横屏（MX=0，字会镜像）*/
+    {  0x68U,   1U,     0U,      1U  },  /* 2: 横屏正常（默认，野火官方值）*/
+    {  0xE8U,   1U,     1U,      1U  },  /* 3: 横屏另一方向 */
+};
+uint8_t LCD_DirIndex = 2U;   /* 默认方向 2 = 0x68 横屏正常 */
+
 /* ============================================================================
  * 文件：bsp_lcd.c
  * 作用：驱动 ILI9341 屏：配置 FSMC → 发初始化命令 → 画点/填充/显示字符
@@ -45,12 +60,17 @@ static void LCD_FSMC_Init(void)
     RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOD | RCC_APB2Periph_GPIOE |
                            RCC_APB2Periph_AFIO, ENABLE);
 
-    /* ② 背光 PD12：普通推挽输出，先拉低（灭），初始化完再点亮 */
+    /* ② 背光 PD12：普通推挽输出，先拉高（灭），初始化完再拉低点亮。
+     *    ★ 极性说明：野火指南者配套的 3.2 寸电阻屏，背光 LED 是"低电平点亮"
+     *    （LCD-BK 接 GND 就亮）。所以：拉低=亮，拉高=灭。
+     *    如果之前写反（拉高开背光），现象就是"上电亮一下、初始化完就灭"。
+     *    若你换的屏幕模块自带三极管、是高电平亮，只需把本函数和 LCD_Init()
+     *    里控制 PD12 的两处电平对调即可。 */
     GPIO_InitStructure.GPIO_Pin   = GPIO_Pin_12;
     GPIO_InitStructure.GPIO_Mode  = GPIO_Mode_Out_PP;
     GPIO_InitStructure.GPIO_Speed = GPIO_Speed_50MHz;
     GPIO_Init(GPIOD, &GPIO_InitStructure);
-    GPIO_ResetBits(GPIOD, GPIO_Pin_12);
+    GPIO_SetBits(GPIOD, GPIO_Pin_12);   /* 先拉高 = 灭 */
 
     /* ③ 复位 PE1：普通推挽输出 */
     GPIO_InitStructure.GPIO_Pin   = GPIO_Pin_1;
@@ -161,7 +181,11 @@ static void LCD_ILI9341_Init(void)
     LCD_WR_DATA(0xB7);
 
     LCD_WR_REG(0x36);              /* 存储器访问控制：横竖屏/行列顺序 */
-    LCD_WR_DATA(0x48);             /* 竖屏，BGR，从上到下从左到右 */
+    /* ★ 方向值不写死，从文件顶部的方向表按 LCD_DirIndex 取（默认 2=0x68 横屏正常）。
+     *   运行时串口发 'd' 可循环切换 4 种方向，触摸坐标变换跟着同一张表同步。
+     *   方向速查：0x08 竖屏 / 0x28 横屏镜像 / 0x68 横屏正常 / 0xE8 横屏另一向。
+     *   2026-12-21 修"整体镜像"：原来写死 0x28（MX=0，字反）→ 改用 0x68（MX=1，正常）。 */
+    LCD_WR_DATA(LCD_DirTable[LCD_DirIndex].madctl);
 
     LCD_WR_REG(0x3A);              /* 像素格式 */
     LCD_WR_DATA(0x55);             /* ★16 位/像素（RGB565），必须和 RGB565 颜色对应 */
@@ -223,7 +247,7 @@ void LCD_Init(void)
     LCD_FSMC_Init();        /* ① 配硬件总线 */
     LCD_ILI9341_Init();     /* ② 唤醒屏幕 */
     LCD_Clear(LCD_COLOR_BLACK);  /* ③ 先刷黑屏 */
-    GPIO_SetBits(GPIOD, GPIO_Pin_12);  /* ④ 开背光 */
+    GPIO_ResetBits(GPIOD, GPIO_Pin_12); /* ④ 开背光：低电平点亮（见 LCD_FSMC_Init 极性说明） */
 }
 
 void LCD_DrawPoint(uint16_t x, uint16_t y, uint16_t color)
@@ -270,12 +294,33 @@ void LCD_Clear(uint16_t color)
     LCD_FillRect(0U, 0U, LCD_WIDTH, LCD_HEIGHT, color);
 }
 
-void LCD_ShowChar(uint16_t x, uint16_t y, char ch, uint16_t fg, uint16_t bg)
+/**
+  * @brief 切换屏幕方向：写 MADCTL + 清屏
+  * @note  只改显示扫描方向；触摸坐标变换由 bsp_touch.c 读同一张方向表同步生效。
+  *        放在这里（LCD_Clear 之后）是因为它要调用 LCD_WR_REG/LCD_Clear，
+  *        C 语言要求函数先定义后使用。
+  */
+void LCD_SetDirection(uint8_t index)
+{
+    LCD_DirIndex = (uint8_t)(index % LCD_DIR_COUNT);
+    LCD_WR_REG(0x36);
+    LCD_WR_DATA(LCD_DirTable[LCD_DirIndex].madctl);
+    LCD_Clear(LCD_COLOR_BLACK);
+}
+
+/* 字符显示的核心函数：scale=放大倍数。
+ * 原来的 LCD_ShowChar 固定 2 倍，现在抽成通用版，UI 可以放大到大数字。 */
+void LCD_ShowCharScale(uint16_t x, uint16_t y, char ch, uint16_t fg, uint16_t bg, uint8_t scale)
 {
     uint16_t i;
     uint8_t  col;
     uint8_t  bit;
     const LCD_Font_t *font = NULL;
+
+    if (scale == 0U)
+    {
+        return;             /* 放大倍数不能是 0，否则画不出东西 */
+    }
 
     /* ① 在字库表里找到这个字符 */
     for (i = 0U; i < g_lcdFontCount; i++)
@@ -291,33 +336,46 @@ void LCD_ShowChar(uint16_t x, uint16_t y, char ch, uint16_t fg, uint16_t bg)
         return;             /* 字库里没有这个字符，忽略不画 */
     }
 
-    /* ② 逐列逐行画点：每个点放大成 2x2，于是 5x7 → 10x14 像素 */
+    /* ② 逐列逐行画点：每个点放大成 scale x scale 的小方块
+     *    scale=2 → 5x7 变 10x14（默认）；scale=4 → 20x28（大数字） */
     for (col = 0U; col < 5U; col++)
     {
         for (bit = 0U; bit < 7U; bit++)
         {
             uint16_t color = ((font->data[col] & (1U << bit)) != 0U) ? fg : bg;
-            LCD_FillRect((uint16_t)(x + (uint16_t)col * 2U),
-                         (uint16_t)(y + (uint16_t)bit * 2U),
-                         2U, 2U, color);
+            LCD_FillRect((uint16_t)(x + (uint16_t)col * scale),
+                         (uint16_t)(y + (uint16_t)bit * scale),
+                         scale, scale, color);
         }
+    }
+}
+
+void LCD_ShowChar(uint16_t x, uint16_t y, char ch, uint16_t fg, uint16_t bg)
+{
+    LCD_ShowCharScale(x, y, ch, fg, bg, 2U);   /* 老接口：默认放大 2 倍 */
+}
+
+void LCD_ShowStringScale(uint16_t x, uint16_t y, const char *str, uint16_t fg, uint16_t bg, uint8_t scale)
+{
+    uint16_t offset = 0U;
+    uint16_t step;
+
+    if (str == NULL || scale == 0U)
+    {
+        return;
+    }
+
+    step = (uint16_t)(6U * scale);   /* 字符步进 = (5 宽 + 1 间隔) * 倍数 */
+
+    while (*str != '\0')
+    {
+        LCD_ShowCharScale((uint16_t)(x + offset), y, *str, fg, bg, scale);
+        offset = (uint16_t)(offset + step);
+        str++;
     }
 }
 
 void LCD_ShowString(uint16_t x, uint16_t y, const char *str, uint16_t fg, uint16_t bg)
 {
-    uint16_t offset = 0U;
-
-    if (str == NULL)
-    {
-        return;
-    }
-
-    /* 每个字符占 12 像素（10 宽 + 2 间隔），依次往右排 */
-    while (*str != '\0')
-    {
-        LCD_ShowChar((uint16_t)(x + offset), y, *str, fg, bg);
-        offset = (uint16_t)(offset + 12U);
-        str++;
-    }
+    LCD_ShowStringScale(x, y, str, fg, bg, 2U);   /* 老接口：默认放大 2 倍 */
 }

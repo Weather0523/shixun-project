@@ -448,6 +448,11 @@
               <FileType>1</FileType>
               <FilePath>..\..\Libraries\FWlib\src\stm32f10x_usart.c</FilePath>
             </File>
+            <File>
+              <FileName>stm32f10x_fsmc.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\Libraries\FWlib\src\stm32f10x_fsmc.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -609,6 +614,16 @@
               <FilePath>..\..\User\LCD\bsp_lcd.h</FilePath>
             </File>
           </Files>
+            <File>
+              <FileName>bsp_lcd_ui.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\User\LCD\bsp_lcd_ui.c</FilePath>
+            </File>
+            <File>
+              <FileName>bsp_lcd_ui.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\..\User\LCD\bsp_lcd_ui.h</FilePath>
+            </File>
         </Group>
         <Group>
           <GroupName>BSP_TOUCH</GroupName>

@@ -57,6 +57,38 @@
 #define LCD_COLOR_YELLOW  ( 0xFFE0U )
 #define LCD_COLOR_CYAN    ( 0x07FFU )
 
+/* ── UI 用的扩展颜色 ─────────────────────────────────────────────────────
+ *   这些是 RGB565 拼出来的：高 5 位红、中 6 位绿、低 5 位蓝。
+ *   数值越大越亮。比如深蓝 0x0210 = 红0 绿1 蓝16，是很暗的蓝，做底色。 */
+#define LCD_COLOR_DARK_BLUE  ( 0x0210U )   /* 标题栏深蓝底 */
+#define LCD_COLOR_DARK_GRAY  ( 0x2104U )   /* 卡片底色（深灰蓝）*/
+#define LCD_COLOR_GRAY       ( 0x8410U )   /* 次要文字灰 */
+#define LCD_COLOR_ORANGE     ( 0xFC00U )   /* 温度强调橙 */
+#define LCD_COLOR_SOFT_GREEN ( 0x3666U )   /* 湿度强调柔和绿 */
+
+/* ── 屏幕方向表（运行时可切换，串口发 'd' 循环）─────────────────────────
+ *   ★ 这个表把"显示方向(MADCTL)"和"触摸坐标变换"绑在一起，
+ *     切换方向时两者同步生效，不会出现"字正了但触摸错位"。
+ *   成员：
+ *     madctl  — 写 0x36 寄存器的值（MY MX MV BGR）
+ *     swapXY  — 触摸原始 X/Y 是否交换（MV=1 横屏时必须交换）
+ *     mirrorX — 屏幕 X 方向的触摸值是否取反
+ *     mirrorY — 屏幕 Y 方向的触摸值是否取反 */
+typedef struct
+{
+    uint8_t madctl;
+    uint8_t swapXY;
+    uint8_t mirrorX;
+    uint8_t mirrorY;
+} LCD_DirCfg_t;
+
+extern const LCD_DirCfg_t LCD_DirTable[];  /* 4 种方向配置，定义在 bsp_lcd.c */
+extern uint8_t LCD_DirIndex;               /* 当前方向序号 0~3 */
+#define LCD_DIR_COUNT  ( 4U )
+
+/** @brief 切换屏幕方向：写 MADCTL + 整屏清黑。index 超范围自动取模。 */
+void LCD_SetDirection(uint8_t index);
+
 /* ── 对外函数 ───────────────────────────────────────────────────────────── */
 
 /** @brief 初始化 FSMC + ILI9341，开背光。main() 里调一次。 */
@@ -82,5 +114,19 @@ void LCD_ShowChar(uint16_t x, uint16_t y, char ch, uint16_t fg, uint16_t bg);
   * @note  每个字符占 12 像素宽（10 像素字 + 2 像素间隔）。
   */
 void LCD_ShowString(uint16_t x, uint16_t y, const char *str, uint16_t fg, uint16_t bg);
+
+/**
+  * @brief 放大版字符：把 5x7 点阵的每个点放大成 scale x scale 像素
+  * @param scale 放大倍数：1=原始5x7，2=10x14（默认），3=15x21，4=20x28…
+  * @note  UI 里做大数字就用 scale=4，做标签用 scale=2。
+  *        字符总宽 = (5+1) * scale，总高 = 7 * scale。
+  */
+void LCD_ShowCharScale(uint16_t x, uint16_t y, char ch, uint16_t fg, uint16_t bg, uint8_t scale);
+
+/**
+  * @brief 放大版字符串，每个字符间距 = 1 个点的宽度
+  * @note  字符步进 = 6 * scale，例如 scale=2 时每个字符占 12 像素。
+  */
+void LCD_ShowStringScale(uint16_t x, uint16_t y, const char *str, uint16_t fg, uint16_t bg, uint8_t scale);
 
 #endif /* __BSP_LCD_H */

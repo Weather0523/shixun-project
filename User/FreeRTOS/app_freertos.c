@@ -40,8 +40,9 @@
 #include "bsp_key.h"
 #include "bsp_usart.h"
 #include "bsp_dht11.h"
-#include "bsp_lcd.h"      /* LCD 显示：把温湿度画到屏幕上 */
-#include "bsp_touch.h"    /* 触摸屏：点屏幕可切换显示内容 */
+#include "bsp_lcd.h"      /* LCD 底层驱动：画点/填充/字符 */
+#include "bsp_lcd_ui.h"   /* LCD 界面层：仪表盘布局（标题/卡片/大数字）*/
+#include "bsp_touch.h"    /* 触摸屏：点屏幕显示坐标 */
 #include "app_control.h"
 
 /* ── 任务优先级 ───────────────────────────────────────────────────────────
@@ -90,6 +91,16 @@ static uint8_t s_dataValid = 0U; /* 1 = 至少成功读过一次，数据有效 
 
 /* ── LED 自动闪烁的当前颜色（0=红 1=绿 2=蓝），只在 LED 任务里用 ──────── */
 static uint8_t s_colorIndex = 0U;
+
+/* ── 屏幕方向切换标志：CTRL 任务收到 'd' 后置 1，LCD 任务看到就重画框架 ──
+ *   volatile 防止编译器优化掉（两个任务都会读写它）。 */
+static volatile uint8_t s_lcdRedraw = 0U;
+
+/* ── 触摸边沿检测：只在"松开→按下"那一瞬间触发一次命令 ──────────────────
+ *   ★ 上一版用 while(IsPressed()) 死等松手：一旦坐标兜底误判"一直按下"，
+ *     整个 LCD 任务就卡在循环里，屏幕不再刷新，看起来就是"触摸坏了"。
+ *     现在改成边沿触发，不再死等，20ms 轮询一次即可。 */
+static uint8_t s_touchPrevPressed = 0U;
 
 /**
   * @brief  点亮指定序号的颜色（先全灭，再只亮一个）
@@ -198,11 +209,11 @@ static void Task_DHT11(void *argument)
 
 /**
   * @brief  【任务 6】LCD 显示任务：把温湿度画到 3.2 寸屏上
-  * @note   ★ 这是本次实训新增的任务。它和 DHT11 任务分工明确：
+  * @note   ★ 职责划分（读懂这个就懂了 RTOS 的好处）：
   *         DHT11 任务只管"读"，把结果放进 s_hum/s_temp；
-  *         LCD 任务只管"显示"，每 500ms 读一次共享变量刷到屏幕上。
-  *         这样读传感器（会卡 20ms）和刷屏幕（要写几万个像素）互不拖累。
-  *         屏幕下方还会显示触摸坐标，用来验证 XPT2046 触摸屏是否工作。
+  *         LCD 任务只管"显示"，每 500ms 取一次快照刷到屏幕上；
+  *         "长什么样"全交给 bsp_lcd_ui.c，本任务不含任何画屏细节。
+  *         这样以后改界面布局，只动 ui 文件，这里一行都不用改。
   */
 static void Task_LCD(void *argument)
 {
@@ -211,7 +222,11 @@ static void Task_LCD(void *argument)
     uint8_t  valid;
     uint16_t touchX;
     uint16_t touchY;
-    char     buf[24];
+    uint16_t rawX;
+    uint16_t rawY;
+    uint8_t  irq;
+    uint8_t  pressed;
+    uint16_t refreshCnt;
 
     (void)argument;
 
@@ -219,63 +234,82 @@ static void Task_LCD(void *argument)
     LCD_Init();
     TOUCH_Init();
 
-    /* 画一个静态标题（只画一次，不用每次刷新都重画） */
-    LCD_ShowString(10U, 10U, "STM32 SENSOR", LCD_COLOR_WHITE, LCD_COLOR_BLACK);
-    LCD_ShowString(10U, 30U, "------------", LCD_COLOR_CYAN,   LCD_COLOR_BLACK);
+    /* 画一次仪表盘框架：标题栏 + 两张卡片 + 单位（静态，不重复画）*/
+    LCD_UI_Init();
+    LCD_UI_ShowDir(LCD_DirIndex);   /* 上电显示当前方向号，方便知道默认方向 */
+
+    refreshCnt = 0U;
 
     for (;;)
     {
-        /* ① 上锁取一份温湿度快照，马上解锁，不占着锁做慢操作 */
-        hum   = 0U;
-        temp  = 0U;
-        valid = 0U;
-        if (xSemaphoreTake(g_dataMutex, portMAX_DELAY) == pdTRUE)
+        /* ⓪ 方向切换：CTRL 任务收到串口 'd' 后置位，这里重画整个框架 */
+        if (s_lcdRedraw != 0U)
         {
-            hum   = s_hum;
-            temp  = s_temp;
-            valid = s_dataValid;
-            (void)xSemaphoreGive(g_dataMutex);
+            s_lcdRedraw = 0U;
+            s_touchPrevPressed = 0U;
+            LCD_UI_Init();                    /* 重画标题栏/卡片/按键（内部会先清屏）*/
+            LCD_UI_ShowDir(LCD_DirIndex);     /* 标题栏右上角显示 D:n */
         }
 
-        /* ② 显示湿度：HUM:52%RH */
-        buf[0]  = 'H';  buf[1]  = 'U';  buf[2]  = 'M';  buf[3]  = ':';
-        buf[4]  = (valid != 0U) ? (char)('0' + (hum / 10U))  : '-';
-        buf[5]  = (valid != 0U) ? (char)('0' + (hum % 10U))  : '-';
-        buf[6]  = '%';  buf[7]  = 'R';  buf[8]  = 'H';  buf[9]  = '\0';
-        LCD_ShowString(10U, 60U, buf, LCD_COLOR_GREEN, LCD_COLOR_BLACK);
-
-        /* ③ 显示温度：TEMP:24C */
-        buf[0]  = 'T';  buf[1]  = 'E';  buf[2]  = 'M';  buf[3]  = 'P';  buf[4]  = ':';
-        buf[5]  = (valid != 0U) ? (char)('0' + (temp / 10U)) : '-';
-        buf[6]  = (valid != 0U) ? (char)('0' + (temp % 10U)) : '-';
-        buf[7]  = 'C';  buf[8]  = '\0';
-        LCD_ShowString(10U, 90U, buf, LCD_COLOR_YELLOW, LCD_COLOR_BLACK);
-
-        /* ④ 触摸检测：按下时读坐标显示出来，用来验证触摸屏工作。
-         *   为了不让手指抖动导致数字乱跳，只在"按下瞬间"更新一次。 */
-        if (TOUCH_IsPressed() != 0U)
+        /* ① 温湿度：25 × 20ms = 500ms 刷一次。
+         *   ★ 原来整个循环 500ms 才轮询一次触摸，手指点一下 100~300ms，
+         *     大概率整个落在 vTaskDelay(500) 里被漏掉 —— 这才是"摸了没反应"的主因。
+         *     现在把节拍拆成 20ms，触摸每次都查，温湿度仍保持 500ms。 */
+        refreshCnt++;
+        if (refreshCnt >= 25U)
         {
-            TOUCH_ReadXY(&touchX, &touchY);
-
-            buf[0] = 'T'; buf[1] = 'P'; buf[2] = ':';
-            buf[3] = (char)('0' + ((touchX / 100U) % 10U));
-            buf[4] = (char)('0' + ((touchX / 10U)  % 10U));
-            buf[5] = (char)('0' + (touchX % 10U));
-            buf[6] = ',';
-            buf[7] = (char)('0' + ((touchY / 100U) % 10U));
-            buf[8] = (char)('0' + ((touchY / 10U)  % 10U));
-            buf[9] = (char)('0' + (touchY % 10U));
-            buf[10] = '\0';
-            LCD_ShowString(10U, 130U, buf, LCD_COLOR_CYAN, LCD_COLOR_BLACK);
-
-            /* 等手指松开，避免按住时一直刷同一个位置 */
-            while (TOUCH_IsPressed() != 0U)
+            refreshCnt = 0U;
+            hum   = 0U;
+            temp  = 0U;
+            valid = 0U;
+            if (xSemaphoreTake(g_dataMutex, portMAX_DELAY) == pdTRUE)
             {
-                vTaskDelay(pdMS_TO_TICKS(20U));
+                hum   = s_hum;
+                temp  = s_temp;
+                valid = s_dataValid;
+                (void)xSemaphoreGive(g_dataMutex);
+            }
+            LCD_UI_Update(hum, temp, valid);
+        }
+
+        /* ② 触摸：20ms 轮询一次 */
+        pressed = TOUCH_IsPressed();
+        if (pressed != 0U)
+        {
+            irq = TOUCH_ReadIRQ();                    /* 诊断：PENIRQ 电平 */
+            TOUCH_ReadXY(&touchX, &touchY);           /* 映射后的屏幕坐标 */
+            TOUCH_ReadRawOnce(&rawX, &rawY);          /* 诊断：原始 ADC 值 */
+
+            /* 只要 SPI 通，点哪都能看到十字（绿=IRQ 确认，红=坐标兜底），
+             * 不用非得点中虚拟按键才知道"摸到了没"。 */
+            LCD_UI_ShowTouch(touchX, touchY, irq, rawX, rawY);
+
+            /* 只在"松开→按下"的那一瞬间触发一次命令，避免按住时连发 */
+            if (s_touchPrevPressed == 0U)
+            {
+                uint8_t key = LCD_UI_HitTest(touchX, touchY);
+                if (key != LCD_UI_KEY_NONE)
+                {
+                    uint8_t cmd;
+                    LCD_UI_DrawKey(key, 1U);   /* 按下高亮，给视觉反馈 */
+
+                    /* 左键=灯翻转，右键=蜂鸣器翻转，复用物理按键的命令 */
+                    cmd = (key == LCD_UI_KEY_LED) ? CMD_KEY1_TOGGLE : CMD_KEY2_TOGGLE;
+                    (void)xQueueSend(g_cmdQueue, &cmd, 0U);
+                    /* ★ 不再 while(IsPressed()) 死等松手 —— 那是卡死 LCD 任务的元凶。
+                     *   松手恢复交给下面的边沿检测处理。 */
+                }
             }
         }
+        else if (s_touchPrevPressed != 0U)
+        {
+            /* 松手沿：两个键恢复常态（只重画这两个小块，很便宜）*/
+            LCD_UI_DrawKey(LCD_UI_KEY_LED,  0U);
+            LCD_UI_DrawKey(LCD_UI_KEY_BEEP, 0U);
+        }
+        s_touchPrevPressed = pressed;
 
-        vTaskDelay(pdMS_TO_TICKS(500U));   /* 每 500ms 刷新一次 */
+        vTaskDelay(pdMS_TO_TICKS(20U));   /* 20ms 节拍：触摸跟手，温湿度用计数器保持 500ms */
     }
 }
 
@@ -363,6 +397,9 @@ static void Task_CTRL(void *argument)
                 case '3':  CTRL_BEEP_On();     break;   /* 蜂鸣器响 */
                 case '4':  CTRL_BEEP_Off();    break;   /* 蜂鸣器停 */
                 case '0':  CTRL_AllStop();     break;   /* 全停 */
+                case 'd':  LCD_SetDirection((uint8_t)(LCD_DirIndex + 1U));  /* 切屏幕方向 */
+                           s_lcdRedraw = 1U;           /* 通知 LCD 任务重画框架 */
+                           break;
                 case CMD_KEY1_TOGGLE:  CTRL_LED_Toggle();   break;   /* K1 */
                 case CMD_KEY2_TOGGLE:  CTRL_BEEP_Toggle();  break;   /* K2 */
                 default:   break;                        /* 未知字符忽略 */
