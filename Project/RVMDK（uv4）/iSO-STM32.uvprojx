@@ -339,7 +339,7 @@
               <MiscControls></MiscControls>
               <Define>STM32F10X_HD, USE_STDPERIPH_DRIVER</Define>
               <Undefine></Undefine>
-              <IncludePath>..\..\Libraries\CMSIS;..\..\Libraries\FWlib\inc;..\..\User;..\..\User\Led;..\..\User\SysTick;..\..\User\Key;..\..\User\beep;..\..\User\App;..\..\User\USART;..\..\User\DHT11;..\..\User\FreeRTOS;..\..\FreeRTOS\Source\include;..\..\FreeRTOS\Source\portable\RVDS\ARM_CM3</IncludePath>
+              <IncludePath>..\..\Libraries\CMSIS;..\..\Libraries\FWlib\inc;..\..\User;..\..\User\Led;..\..\User\SysTick;..\..\User\Key;..\..\User\beep;..\..\User\App;..\..\User\USART;..\..\User\DHT11;..\..\User\LCD;..\..\User\Touch;..\..\User\FreeRTOS;..\..\FreeRTOS\Source\include;..\..\FreeRTOS\Source\portable\RVDS\ARM_CM3</IncludePath>
             </VariousControls>
           </Cads>
           <Aads>
@@ -590,6 +590,42 @@
             </File>
           </Files>
         </Group>
+        <Group>
+          <GroupName>BSP_LCD</GroupName>
+          <Files>
+            <File>
+              <FileName>bsp_lcd.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\User\LCD\bsp_lcd.c</FilePath>
+            </File>
+            <File>
+              <FileName>bsp_lcd_font.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\User\LCD\bsp_lcd_font.c</FilePath>
+            </File>
+            <File>
+              <FileName>bsp_lcd.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\..\User\LCD\bsp_lcd.h</FilePath>
+            </File>
+          </Files>
+        </Group>
+        <Group>
+          <GroupName>BSP_TOUCH</GroupName>
+          <Files>
+            <File>
+              <FileName>bsp_touch.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\User\Touch\bsp_touch.c</FilePath>
+            </File>
+            <File>
+              <FileName>bsp_touch.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\..\User\Touch\bsp_touch.h</FilePath>
+            </File>
+          </Files>
+        </Group>
+
         <Group>
           <GroupName>APP_FREERTOS</GroupName>
           <Files>

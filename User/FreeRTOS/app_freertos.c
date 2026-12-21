@@ -18,6 +18,7 @@
  *         串口任务    —— 收到字符就往队列发命令
  *         按键任务    —— 检测到按键就往队列发命令
  *         控制任务    —— 守着队列，收到命令统一执行动作
+ *         LCD 显示任务 —— 每 500ms 把温湿度刷到 3.2 寸屏 + 检测触摸（本次新增）
  *       DHT11 卡住的 20ms 里，其他低优先级任务照常运行 —— 这就是 RTOS 的价值。
  *
  * ── 为什么用队列 ─────────────────────────────────────────────────────────
@@ -39,6 +40,8 @@
 #include "bsp_key.h"
 #include "bsp_usart.h"
 #include "bsp_dht11.h"
+#include "bsp_lcd.h"      /* LCD 显示：把温湿度画到屏幕上 */
+#include "bsp_touch.h"    /* 触摸屏：点屏幕可切换显示内容 */
 #include "app_control.h"
 
 /* ── 任务优先级 ───────────────────────────────────────────────────────────
@@ -49,6 +52,7 @@
 #define PRIO_KEY        ( 3U )
 #define PRIO_DHT11      ( 2U )
 #define PRIO_LED        ( 2U )
+#define PRIO_LCD        ( 2U )   /* LCD 刷新：2 秒一次，低优先级即可 */
 
 /* ── 任务栈大小（单位：字，4 字节/字）───────────────────────────────────
  * DHT11 任务栈给大一点，因为它调用 DHT11_Read() 有较深的函数嵌套。 */
@@ -57,6 +61,7 @@
 #define STACK_KEY       ( 128U )
 #define STACK_DHT11     ( 192U )
 #define STACK_LED       ( 128U )
+#define STACK_LCD       ( 192U )   /* LCD 任务要放字符串缓冲区，栈给大些 */
 
 /* ── 队列长度 ─────────────────────────────────────────────────────────────
  * 命令队列最多缓存 8 个字节。串口一口气发多个字符时不会丢。 */
@@ -73,6 +78,15 @@
  * 队列和互斥量在启动时创建一次，之后被多个任务共享，所以定义在文件作用域。 */
 static QueueHandle_t  g_cmdQueue   = NULL;   /* 命令队列：生产者=串口/按键，消费者=控制任务 */
 static SemaphoreHandle_t g_uartMutex = NULL; /* 串口互斥量：同一时刻只允许一个任务发送 */
+static SemaphoreHandle_t g_dataMutex = NULL; /* 数据互斥量：保护温湿度共享变量 */
+
+/* ── DHT11 与 LCD 之间的"共享数据" ───────────────────────────────────────
+ * DHT11 任务负责往里写，LCD 任务负责读出来显示。
+ * 两个任务各跑各的，同一时刻可能一个在写、一个在读，会读到"半新半旧"的值。
+ * 所以用上面的 g_dataMutex 互斥量保护：谁要访问，先上锁，用完解锁。 */
+static uint8_t s_hum  = 0U;   /* 最新湿度整数（%RH）*/
+static uint8_t s_temp = 0U;   /* 最新温度整数（℃） */
+static uint8_t s_dataValid = 0U; /* 1 = 至少成功读过一次，数据有效 */
 
 /* ── LED 自动闪烁的当前颜色（0=红 1=绿 2=蓝），只在 LED 任务里用 ──────── */
 static uint8_t s_colorIndex = 0U;
@@ -148,6 +162,16 @@ static void Task_DHT11(void *argument)
     {
         if (DHT11_Read(&hum, &temp) != 0U)
         {
+            /* ★ 先把最新值存进共享变量，供 LCD 任务显示。
+             *   上锁→写→解锁，保证 LCD 任务不会读到写了一半的数据。 */
+            if (xSemaphoreTake(g_dataMutex, portMAX_DELAY) == pdTRUE)
+            {
+                s_hum  = hum;
+                s_temp = temp;
+                s_dataValid = 1U;
+                (void)xSemaphoreGive(g_dataMutex);
+            }
+
             /* 手工拼字符串，不用 sprintf（避免拉进庞大的格式化库） */
             msg[0]  = 'H';  msg[1]  = 'U';  msg[2]  = 'M';  msg[3]  = ':';
             msg[4]  = (char)('0' + (hum / 10U));
@@ -169,6 +193,89 @@ static void Task_DHT11(void *argument)
 
         /* 两次读取至少间隔 2 秒，这是 DHT11 的硬性要求 */
         vTaskDelay(pdMS_TO_TICKS(2000U));
+    }
+}
+
+/**
+  * @brief  【任务 6】LCD 显示任务：把温湿度画到 3.2 寸屏上
+  * @note   ★ 这是本次实训新增的任务。它和 DHT11 任务分工明确：
+  *         DHT11 任务只管"读"，把结果放进 s_hum/s_temp；
+  *         LCD 任务只管"显示"，每 500ms 读一次共享变量刷到屏幕上。
+  *         这样读传感器（会卡 20ms）和刷屏幕（要写几万个像素）互不拖累。
+  *         屏幕下方还会显示触摸坐标，用来验证 XPT2046 触摸屏是否工作。
+  */
+static void Task_LCD(void *argument)
+{
+    uint8_t  hum;
+    uint8_t  temp;
+    uint8_t  valid;
+    uint16_t touchX;
+    uint16_t touchY;
+    char     buf[24];
+
+    (void)argument;
+
+    /* 上电先初始化 LCD 和触摸屏（只做一次） */
+    LCD_Init();
+    TOUCH_Init();
+
+    /* 画一个静态标题（只画一次，不用每次刷新都重画） */
+    LCD_ShowString(10U, 10U, "STM32 SENSOR", LCD_COLOR_WHITE, LCD_COLOR_BLACK);
+    LCD_ShowString(10U, 30U, "------------", LCD_COLOR_CYAN,   LCD_COLOR_BLACK);
+
+    for (;;)
+    {
+        /* ① 上锁取一份温湿度快照，马上解锁，不占着锁做慢操作 */
+        hum   = 0U;
+        temp  = 0U;
+        valid = 0U;
+        if (xSemaphoreTake(g_dataMutex, portMAX_DELAY) == pdTRUE)
+        {
+            hum   = s_hum;
+            temp  = s_temp;
+            valid = s_dataValid;
+            (void)xSemaphoreGive(g_dataMutex);
+        }
+
+        /* ② 显示湿度：HUM:52%RH */
+        buf[0]  = 'H';  buf[1]  = 'U';  buf[2]  = 'M';  buf[3]  = ':';
+        buf[4]  = (valid != 0U) ? (char)('0' + (hum / 10U))  : '-';
+        buf[5]  = (valid != 0U) ? (char)('0' + (hum % 10U))  : '-';
+        buf[6]  = '%';  buf[7]  = 'R';  buf[8]  = 'H';  buf[9]  = '\0';
+        LCD_ShowString(10U, 60U, buf, LCD_COLOR_GREEN, LCD_COLOR_BLACK);
+
+        /* ③ 显示温度：TEMP:24C */
+        buf[0]  = 'T';  buf[1]  = 'E';  buf[2]  = 'M';  buf[3]  = 'P';  buf[4]  = ':';
+        buf[5]  = (valid != 0U) ? (char)('0' + (temp / 10U)) : '-';
+        buf[6]  = (valid != 0U) ? (char)('0' + (temp % 10U)) : '-';
+        buf[7]  = 'C';  buf[8]  = '\0';
+        LCD_ShowString(10U, 90U, buf, LCD_COLOR_YELLOW, LCD_COLOR_BLACK);
+
+        /* ④ 触摸检测：按下时读坐标显示出来，用来验证触摸屏工作。
+         *   为了不让手指抖动导致数字乱跳，只在"按下瞬间"更新一次。 */
+        if (TOUCH_IsPressed() != 0U)
+        {
+            TOUCH_ReadXY(&touchX, &touchY);
+
+            buf[0] = 'T'; buf[1] = 'P'; buf[2] = ':';
+            buf[3] = (char)('0' + ((touchX / 100U) % 10U));
+            buf[4] = (char)('0' + ((touchX / 10U)  % 10U));
+            buf[5] = (char)('0' + (touchX % 10U));
+            buf[6] = ',';
+            buf[7] = (char)('0' + ((touchY / 100U) % 10U));
+            buf[8] = (char)('0' + ((touchY / 10U)  % 10U));
+            buf[9] = (char)('0' + (touchY % 10U));
+            buf[10] = '\0';
+            LCD_ShowString(10U, 130U, buf, LCD_COLOR_CYAN, LCD_COLOR_BLACK);
+
+            /* 等手指松开，避免按住时一直刷同一个位置 */
+            while (TOUCH_IsPressed() != 0U)
+            {
+                vTaskDelay(pdMS_TO_TICKS(20U));
+            }
+        }
+
+        vTaskDelay(pdMS_TO_TICKS(500U));   /* 每 500ms 刷新一次 */
     }
 }
 
@@ -273,6 +380,7 @@ void APP_FreeRTOS_Start(void)
     /* 第一步：创建队列和互斥量。必须在任务使用它们之前创建。 */
     g_cmdQueue   = xQueueCreate(CMD_QUEUE_LEN, sizeof(uint8_t));
     g_uartMutex  = xSemaphoreCreateMutex();
+    g_dataMutex  = xSemaphoreCreateMutex();   /* 保护温湿度共享变量 */
 
     /* configASSERT 会在创建失败时停住，所以这里不必判空 */
 
@@ -288,6 +396,7 @@ void APP_FreeRTOS_Start(void)
     (void)xTaskCreate(Task_KEY,   "KEY",   STACK_KEY,   NULL, PRIO_KEY,   NULL);
     (void)xTaskCreate(Task_LED,   "LED",   STACK_LED,   NULL, PRIO_LED,   NULL);
     (void)xTaskCreate(Task_DHT11, "DHT11", STACK_DHT11, NULL, PRIO_DHT11, NULL);
+    (void)xTaskCreate(Task_LCD,   "LCD",   STACK_LCD,   NULL, PRIO_LCD,   NULL);   /* 新增：LCD 显示 + 触摸 */
 
     /* 第四步：启动调度器。此后永远不返回。 */
     vTaskStartScheduler();
